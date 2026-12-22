@@ -1,0 +1,9 @@
+{
+  "name": "aidex-coordinator",
+  "version": "0.1.0",
+  "description": "One Claude Code session coordinates many: a short start text for each kind of session, and the procedure of a report when that report arrives.",
+  "author": {
+    "name": "YACB2"
+  },
+  "license": "MIT"
+}

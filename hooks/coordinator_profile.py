@@ -1,0 +1,117 @@
+"""The project's profile, `<project>/.context/profiles/coordinator.json`, and the kind of session it makes of this one."""
+import json
+import os
+import pathlib
+import re
+import subprocess
+
+LIMIT = 9500
+DEFAULTS = {
+    "coordinator": "coordinator",
+    "peer": "",
+    "owner": "the owner",
+    "worker_marker": "AIDEX_COORDINATOR_WORKER",
+    "language": "",
+    "channel_words": {},
+    "event_names": {},
+    "project_roots": [],
+    "skills_off": [],
+    "relayed_go_projects": [],
+    "bridge_client": "",
+    "digest": [],
+}
+
+
+class ProfileError(Exception):
+    pass
+
+
+def path_of(payload):
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
+    return pathlib.Path(project) / ".context/profiles/coordinator.json"
+
+
+def exists(path):
+    """False only when nothing is there: a file that cannot be reached goes on to load(), which says why."""
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def load(path):
+    try:
+        given = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise ProfileError(f"{path}: {e}")
+    if not isinstance(given, dict):
+        raise ProfileError(f"{path}: not a JSON object")
+    for key, value in given.items():
+        if key not in DEFAULTS:
+            raise ProfileError(f"{path}: unknown field {key!r}")
+        if type(value) is not type(DEFAULTS[key]):
+            raise ProfileError(f"{path}: {key!r} must be {type(DEFAULTS[key]).__name__}")
+        items = value.values() if isinstance(value, dict) else value
+        if not all(isinstance(i, str) for i in items):
+            raise ProfileError(f"{path}: {key!r} must hold only strings")
+    for key in ("coordinator", "worker_marker"):
+        value = given.get(key, DEFAULTS[key])
+        if not value or value != value.strip():
+            raise ProfileError(f"{path}: {key!r} is empty or has spaces around it")
+    return {**DEFAULTS, **given}
+
+
+def session_name(payload):
+    """`session_title` of the hook input, else the name that someone gave the nearest claude process, from the session
+    registry. Claude Code makes up a name for a session that has none; that one does not count."""
+    if payload.get("session_title"):
+        return payload["session_title"]
+    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+    pid = os.getppid()
+    while pid > 1:
+        row = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True).stdout.split(None, 1)
+        if len(row) < 2:
+            return ""
+        if os.path.basename(row[1].strip()) == "claude":
+            try:
+                entry = json.loads((config / f"sessions/{pid}.json").read_text())
+                return str(entry["name"]) if entry["nameSource"] == "user" else ""
+            except (OSError, ValueError, KeyError, TypeError):
+                return ""
+        pid = int(row[0])
+    return ""
+
+
+def kind(profile, name):
+    """coordinator, worker or named. The marker alone is not enough: a headless run inherits it from the worker that started it,
+    so the caller stops before this when there is no name."""
+    if re.fullmatch(re.escape(profile["coordinator"]) + r"( \(\d+\))?", name, re.I):
+        return "coordinator"
+    return "worker" if os.environ.get(profile["worker_marker"]) else "named"
+
+
+def fill(text, profile):
+    for key in ("coordinator", "peer", "owner"):
+        text = text.replace("{{" + key + "}}", profile[key])
+    for event, own in profile["event_names"].items():
+        text = re.sub(rf"(?<![\w-]){re.escape(event)}(?![\w-])", lambda _: own, text)
+    return text
+
+
+def cut(text, source):
+    """Claude Code replaces an injected string above 10,000 characters by a short preview, so a longer one is cut here."""
+    if len(text) <= LIMIT:
+        return text
+    note = f"\n[cut here: the whole text is in {str(source)[:500]}]"
+    return text[: LIMIT - len(note)] + note
+
+
+def run(main, *args):
+    """A hook of this plugin never shows a traceback nor stops a session: what nobody foresaw becomes one line for the person."""
+    try:
+        main(*args)
+    except Exception as e:
+        print(json.dumps({"systemMessage": f"aidex-coordinator: {type(e).__name__}: {e}"}))

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# --no-verify and cherry-pick skip the commit hooks, so everything about to be pushed is read again: refs, tags and commits.
+Z=0000000000000000000000000000000000000000
+check="$(dirname "$0")/../tests/test-public-denylist.sh"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$Z" ] && continue
+  { echo "$local_ref $remote_ref"; [ "$(git cat-file -t "$local_sha")" != tag ] || git cat-file tag "$local_sha"; } \
+    | bash "$check" --stdin || exit 1
+  if git cat-file -e "$remote_sha" 2>/dev/null; then range=("$remote_sha..$local_sha")
+  else range=("$local_sha" --not "--remotes=$1"); fi
+  bash "$check" --commits "${range[@]}" || exit 1
+done
+exit 0

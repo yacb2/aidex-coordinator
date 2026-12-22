@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""hooks/start.py run as Claude Code runs it: a process with the hook input on stdin, against a throwaway project."""
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+START = ROOT / "hooks/start.py"
+PARTS = ("core", "project", "digest")
+MARKER = "ACME_WORKER"
+PROFILE = {"coordinator": "tower", "owner": "Robin", "worker_marker": MARKER, "digest": ["echo", "three open"]}
+
+
+class Start(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.project = self.tmp / "acme"
+        self.project.mkdir()
+
+    def profile(self, value=PROFILE, **files):
+        folder = self.project / ".context/profiles/coordinator"
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.with_suffix(".json").write_text(value if isinstance(value, str) else json.dumps(value))
+        for name, text in files.items():
+            (folder / (name.replace("_", "-") + ".md")).write_text(text)
+
+    def env(self, marker):
+        env = {k: v for k, v in os.environ.items() if k != MARKER}
+        env.update(CLAUDE_PROJECT_DIR=str(self.project), CLAUDE_CONFIG_DIR=str(self.tmp))
+        return {**env, MARKER: marker} if marker is not None else env
+
+    def start(self, title, marker=None):
+        """What each part prints, as {part: context}; a system message is kept under "message"."""
+        got = {}
+        for part in PARTS:
+            r = subprocess.run([sys.executable, "-I", START, part], input=json.dumps({"session_title": title}),
+                               capture_output=True, text=True, env=self.env(marker))
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+            if r.stdout:
+                out = json.loads(r.stdout)
+                if "systemMessage" in out:
+                    got["message"] = out["systemMessage"]
+                else:
+                    self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
+                    got[part] = out["hookSpecificOutput"]["additionalContext"]
+                    self.assertLessEqual(len(got[part]), 9500)
+        return got
+
+    def test_kind_of_session(self):
+        self.profile(session="Own text")
+        coordinator, worker, named = "# Role: coordinator", "# Role: worker", None
+        for title, marker, core in [
+            ("tower", None, coordinator), ("Tower (12)", None, coordinator), ("tower", "1", coordinator),
+            ("AC-1 login", "1", worker), ("tower (2) notes", "1", worker), ("tower\n", "1", worker),
+            ("AC-1 login", None, named), ("AC-1 login", "", named), ("tower(2)", None, named), ("tower (x)", None, named),
+            ("my tower", None, named),
+        ]:
+            with self.subTest(title=title, marker=marker):
+                got = self.start(title, marker)
+                if core:
+                    self.assertTrue(got["core"].startswith(core))
+                    self.assertEqual("digest" in got, core == coordinator)
+                    self.assertNotIn("Own text", got["project"])
+                else:
+                    self.assertEqual(got, {"project": "Own text"})
+
+    def test_nothing(self):
+        for label, title, marker, profile in [
+            ("no profile, coordinator name", "tower", None, None), ("no profile, worker", "AC-1", "1", None),
+            ("no profile, named", "AC-1", None, None), ("no profile, no name", "", None, None),
+            ("no name", "", None, PROFILE), ("no name with the marker of its parent", "", "1", PROFILE),
+            ("named, and the project has no text for it", "AC-1", None, PROFILE),
+        ]:
+            with self.subTest(label):
+                if profile:
+                    self.profile(profile)
+                self.assertEqual(self.start(title, marker), {})
+
+    def test_name_from_the_registry_of_the_nearest_claude(self):
+        self.profile()
+        sessions = self.tmp / "sessions"
+        sessions.mkdir()
+        fake = self.tmp / "claude"
+        source = self.tmp / "claude.c"
+        source.write_text('#include <stdlib.h>\nint main(int c, char **v) { return system(v[1]) ? 1 : 0; }\n')
+        if subprocess.run(["cc", "-o", fake, source], capture_output=True).returncode:
+            self.skipTest("no C compiler for the stand-in claude process")
+        hook = f"'{sys.executable}' -I '{START}' core"
+        write = "printf '{\"name\": \"%s\", \"nameSource\": \"%s\"}' > '" + str(sessions) + "'/$PPID.json; "
+        for label, script, found in [
+            ("its own file", write % ("tower", "user") + f"echo '{{}}' | {hook}", True),
+            ("a name Claude Code made up", write % ("tower", "derived") + f"echo '{{}}' | {hook}", False),
+            ("a file of another shape", "echo '[]' > '" + str(sessions) + f"'/$PPID.json; echo '{{}}' | {hook}", False),
+            ("an entry with no source", "echo '{\"name\": \"tower\"}' > '" + str(sessions) + f"'/$PPID.json; echo '{{}}' | {hook}", False),
+            ("no file, a farther claude has one", write % ("tower", "user") + f"'{fake}' \"echo '{{}}' | {hook}\"", False),
+        ]:
+            with self.subTest(label):
+                for old in sessions.iterdir():
+                    old.unlink()
+                r = subprocess.run([fake, script], capture_output=True, text=True, env=self.env(None))
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+                self.assertEqual("# Role: coordinator" in r.stdout, found)
+
+    def test_profile_that_cannot_be_used_says_so_once(self):
+        for text, word in [("{", "Expecting"), ("", "Expecting"), ("[]", "not a JSON object"), ('{"cordinator": "x"}', "cordinator"),
+                           ('{"digest": "ls"}', "must be list"), ('{"digest": [1]}', "only strings"),
+                           ('{"channel_words": {"a": 1}}', "only strings"), ('{"coordinator": " "}', "spaces"),
+                           ('{"coordinator": "tower "}', "spaces"), ('{"worker_marker": ""}', "spaces")]:
+            with self.subTest(text):
+                self.profile(text)
+                got = self.start("tower")
+                self.assertEqual(list(got), ["message"])
+                self.assertIn(word, got["message"])
+
+    def test_a_profile_that_is_there_and_cannot_be_read_says_so(self):
+        self.profile()
+        path = self.project / ".context/profiles/coordinator.json"
+        path.unlink()
+        path.symlink_to(self.tmp / "nowhere.json")
+        self.assertEqual(list(self.start("tower")), ["message"])
+
+    def test_text_that_is_not_utf8(self):
+        self.profile()
+        (self.project / ".context/profiles/coordinator/session.md").write_bytes(b"caf\xe9 rule")
+        self.assertIn("rule", self.start("AC-1")["project"])
+
+    def test_empty_profile_uses_the_defaults(self):
+        self.profile({})
+        self.assertIn("the owner", self.start("coordinator")["core"])
+
+    def test_settings(self):
+        self.profile()
+        bare = self.start("tower")["project"]
+        self.assertIn("A relayed go is never a go.", bare)
+        self.assertIn("Bridge: not available", bare)
+        client = self.tmp / "client.sh"
+        client.touch()
+        self.profile({**PROFILE, "relayed_go_projects": ["shed"], "bridge_client": str(client), "peer": "harbour",
+                      "language": "French", "channel_words": {"bridge": "pont"}, "skills_off": ["turns"]},
+                     core_extra="Ask {{owner}} in {{coordinator}}.")
+        full = self.start("tower")["project"]
+        for text in ("only in: shed", f"`{client}`; the peer coordinator is `harbour`", "French", 'bridge: "pont"', "turns",
+                     "Ask Robin in tower."):
+            self.assertIn(text, full)
+        self.assertNotIn("never a go", full)
+
+    def test_digest(self):
+        for command, text in [(["pwd"], str(self.project.resolve())), (["no-such-command"], "Not available (FileNotFoundError)"),
+                              (["sh", "-c", "echo half; exit 3"], "Not available (exit 3)"), (["true"], "Not available (exit 0)"),
+                              (["printf", "caf\\351 open"], "open"), (["echo", "a\0b"], "Not available (ValueError)")]:
+            with self.subTest(command):
+                self.profile({**PROFILE, "digest": command})
+                self.assertIn(text, self.start("tower")["digest"])
+        self.profile({**PROFILE, "digest": []})
+        self.assertNotIn("digest", self.start("tower"))
+
+    def test_a_long_text_is_cut_and_says_where_the_rest_is(self):
+        self.profile({**PROFILE, "digest": [sys.executable, "-c", "print('x' * 20000)"]}, core_extra="y" * 20000)
+        got = self.start("tower")
+        for part, where in (("project", "coordinator/core-extra.md]"), ("digest", "print('x' * 20000)]")):
+            self.assertTrue(got[part].endswith(where), got[part][-120:])
+
+    def test_the_note_of_the_cut_fits_too(self):
+        self.profile({**PROFILE, "digest": [sys.executable, "-c", "print('x' * 20000)" + " " * 12000]})
+        self.assertIn("[cut here", self.start("tower")["digest"])
+
+    def test_an_error_nobody_foresaw_is_one_message(self):
+        self.profile(core_extra="x")
+        extra = self.project / ".context/profiles/coordinator/core-extra.md"
+        extra.chmod(0)
+        got = self.start("tower")
+        self.assertIn("PermissionError", got["message"])
+        self.assertIn("core", got)
+
+    def test_core_texts_fit_and_leave_no_placeholder(self):
+        self.profile()
+        for title, marker in (("tower", None), ("AC-1", "1")):
+            core = self.start(title, marker)["core"]
+            self.assertLess(len(core), 7500)
+            self.assertNotIn("{{", core)
+            self.assertIn("NEEDS-OWNER", core)
+        self.profile({**PROFILE, "event_names": {"NEEDS-OWNER": "NEEDS-ROBIN"}})
+        core = self.start("AC-1", "1")["core"]
+        self.assertIn("NEEDS-ROBIN", core)
+        self.assertNotIn("NEEDS-OWNER", core)
+
+
+if __name__ == "__main__":
+    unittest.main()

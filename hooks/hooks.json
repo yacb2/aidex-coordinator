@@ -1,0 +1,26 @@
+{
+  "description": "Start text by kind of session, one string per entry because Claude Code cuts a long one.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 15,
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/start.py\" core"
+          },
+          {
+            "type": "command",
+            "timeout": 15,
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/start.py\" project"
+          },
+          {
+            "type": "command",
+            "timeout": 15,
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/start.py\" digest"
+          }
+        ]
+      }
+    ]
+  }
+}
