@@ -111,6 +111,9 @@ class Start(unittest.TestCase):
         for text, word in [("{", "Expecting"), ("", "Expecting"), ("[]", "not a JSON object"), ('{"cordinator": "x"}', "cordinator"),
                            ('{"digest": "ls"}', "must be list"), ('{"digest": [1]}', "only strings"),
                            ('{"channel_words": {"a": 1}}', "only strings"), ('{"coordinator": " "}', "spaces"),
+                           ('{"event_names": {"DONE": "Done"}}', "event_names"), ('{"event_names": {"": "X"}}', "event_names"),
+                           ('{"event_names": {"DONE": "ALL DONE"}}', "event_names"),
+                           ('{"event_names": {"DONE": "X", "POSTED": "X"}}', "event_names"),
                            ('{"coordinator": "tower "}', "spaces"), ('{"worker_marker": ""}', "spaces")]:
             with self.subTest(text):
                 self.profile(text)
@@ -189,6 +192,10 @@ class Start(unittest.TestCase):
         core = self.start("AC-1", "1")["core"]
         self.assertIn("NEEDS-ROBIN", core)
         self.assertNotIn("NEEDS-OWNER", core)
+        self.profile({**PROFILE, "event_names": {"DONE": "POSTED", "POSTED": "SENT", "RELAYED-GO": "YES-FROM-ROBIN"}})
+        core = self.start("AC-1", "1")["core"]
+        for row in ("| POSTED | approved, merged", "| SENT | your review is on", "`YES-FROM-ROBIN:`"):
+            self.assertIn(row, core)
 
 
 if __name__ == "__main__":

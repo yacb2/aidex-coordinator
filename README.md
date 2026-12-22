@@ -15,6 +15,13 @@ Status: early. It is not enabled anywhere by default and does nothing in a proje
 | Other session with a name | none of the above | the project's own `session.md`, or nothing |
 | No name, or `claude -p` | no name | nothing |
 
+## Reports
+
+A report is one line at the start of a message: `[<session name>] <EVENT>: <text>`. When one arrives, a hook adds
+`events/<kind>/<EVENT>.md` to that turn. The coordinator gets the procedures of its workers' reports; a worker gets only those of the
+coordinator's messages and of its own wake. A report quoted inside another text adds nothing, and an event with no file is written to
+`unknown-events.log` in the plugin's data folder.
+
 ## Profile
 
 One file per project: `<project>/.context/profiles/coordinator.json`. Every field is optional.
@@ -27,6 +34,7 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `worker_marker` | `"AIDEX_COORDINATOR_WORKER"` | environment variable that marks a worker |
 | `language` | `""` | language of the messages to the owner |
 | `channel_words` | `{}` | what each channel is called with the owner |
+| `event_names` | `{}` | the project's own name for an event, for example `{"NEEDS-OWNER": "NEEDS-ROBIN"}` |
 | `project_roots` | `[]` | folders where the projects are |
 | `skills_off` | `[]` | skills of this plugin that this project does not use |
 | `relayed_go_projects` | `[]` | projects where an approval passed on by the coordinator counts as the owner's |
@@ -34,7 +42,7 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `digest` | `[]` | command and arguments whose output the coordinator gets at the start; runs in the project folder |
 
 The folder `coordinator/` beside that file holds the project's own texts, all optional: `core-extra.md` (coordinator),
-`worker-extra.md` and `session.md`. In them, and in the core texts, `{{coordinator}}`, `{{peer}}` and `{{owner}}` are replaced.
+`worker-extra.md`, `session.md`, and `events/<kind>/<EVENT>.md`, added after the plugin's. In all of them, and in the plugin's texts, `{{coordinator}}`, `{{peer}}` and `{{owner}}` are replaced.
 
 A profile can name a command that runs at session start: enable the plugin only in projects you trust, as with project hooks.
 

@@ -43,7 +43,7 @@ names() { git -c core.quotePath=false ls-files -co --exclude-standard | text; }
 links() { git ls-files -s | awk '$1 == 120000 { print $2 }' | while read -r blob; do git cat-file -p "$blob"; echo; done | text; }
 messages() { git log --format=%B "$@" > "$TMP/log" || die "git log $* failed"; text < "$TMP/log"; }
 added() {
-  git -c core.quotePath=false log -p -m --text --no-color --no-ext-diff --no-renames --format= "$@" > "$TMP/log" || die "git log $* failed"
+  git -c core.quotePath=false log -p -m --text --no-color --no-ext-diff --no-textconv --no-renames -U0 --diff-filter=d --format= "$@" > "$TMP/log" || die "git log $* failed"
   grep -av '^-' "$TMP/log" | text
 }
 
@@ -107,14 +107,18 @@ check refused "commit message with a term" git commit -qm "feat: fixes QQX-7"
 check refused "commit message with a term in a line that starts with #" git commit -qm "feat: x" -m "# zorblax"
 git checkout -q -b QQX-8-branch
 check ok "commit through the editor on a branch with a term" env GIT_EDITOR='f() { echo "feat: b" | cat - "$1" > "$1.n" && mv "$1.n" "$1"; }; f' git commit -q
-git checkout -q main && git merge -q --ff-only QQX-8-branch && git branch -qd QQX-8-branch
+echo b3 > b && git add b
+check refused "commit through the editor with a term after a byte that is not UTF-8" \
+  env GIT_EDITOR='f() { printf "caf\\351\n\nQQX-7\n" > "$1"; }; f' git commit -q
+git reset -q --hard && git checkout -q main && git merge -q --ff-only QQX-8-branch && git branch -qd QQX-8-branch \
+  || { echo "FAIL: back to main"; exit 1; }
 echo b2 > b && git add b
 git -c core.hooksPath=/dev/null commit -qm "feat: fixes QQX-7"
 HIT="$(git rev-parse HEAD)"
 echo c > c && git add c && git commit -qm "feat: clean"
 TIP="$(git rev-parse HEAD)"
 Z=0000000000000000000000000000000000000000
-push() { printf '%s %s refs/heads/x %s\n' "${3:-refs/heads/x}" "$1" "$2" | bash "$ROOT/.githooks/pre-push" origin url; }
+push() { printf 'refs/heads/QQX-9-local %s %s %s\n' "$1" "${3:-refs/heads/x}" "$2" | bash "$ROOT/.githooks/pre-push" origin url; }
 check ok "push of clean commits" push "$TIP" "$HIT"
 check refused "push with a term in a message" push "$TIP" "$BASE"
 check refused "first push with a term" push "$TIP" "$Z"
@@ -126,9 +130,18 @@ check refused "first push of what only another remote has" push "$TIP" "$Z"
 git update-ref -d refs/remotes/other/x
 git tag -a v1 -m "zorblax release"
 check refused "push of a tag with a term in its message" push "$(git rev-parse v1)" "$TIP" refs/tags/v1
+git -c user.name=zorblax tag -a v2 -m "second release"
+check ok "push of a clean tag by an author with a listed name" push "$(git rev-parse v2)" "$TIP" refs/tags/v2
 echo zorblax > gone && git add gone && git -c core.hooksPath=/dev/null commit -qm "feat: add"
 git rm -q gone && git commit -qm "feat: remove"
 check refused "push of a term that a later commit removes" push "$(git rev-parse HEAD)" "$TIP"
+check ok "push that only removes a term already there" push "$(git rev-parse HEAD)" "$(git rev-parse HEAD~1)"
+printf 'one\nzorblax\nthree\n' > near.txt && git add near.txt && git -c core.hooksPath=/dev/null commit -qm "feat: near"
+printf 'one\nthree\nfour\n' > near.txt && git add near.txt && git commit -qm "feat: near, clean"
+check ok "push that removes a line with a term from a file" push "$(git rev-parse HEAD)" "$(git rev-parse HEAD~1)"
+echo '*.cfg diff=hide' > .gitattributes && git config diff.hide.textconv true && echo zorblax > a.cfg && git add . && git -c core.hooksPath=/dev/null commit -qm "feat: cfg"
+check refused "push of a term that a textconv filter hides" push "$(git rev-parse HEAD)" "$(git rev-parse HEAD~1)"
+git -c core.hooksPath=/dev/null reset -q --hard HEAD~1
 for bad in absent malformed empty; do
   case $bad in malformed) printf 'zorblax\nfoo(bar\n' > "$TMP/$bad" ;; empty) printf '# only\n\n' > "$TMP/$bad" ;; esac
   export COORDINATOR_PUBLIC_DENYLIST="$TMP/$bad"

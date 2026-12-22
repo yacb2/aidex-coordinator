@@ -61,6 +61,10 @@ def load(path):
         value = given.get(key, DEFAULTS[key])
         if not value or value != value.strip():
             raise ProfileError(f"{path}: {key!r} is empty or has spaces around it")
+    names = given.get("event_names", {})
+    own = list(names.values())
+    if not all(re.fullmatch(r"[A-Z]+(-[A-Z]+)*", n) for n in [*names, *own]) or len(set(own)) < len(own):
+        raise ProfileError(f"{path}: 'event_names' takes capitals joined by hyphens, each own name once")
     return {**DEFAULTS, **given}
 
 
@@ -96,8 +100,10 @@ def kind(profile, name):
 def fill(text, profile):
     for key in ("coordinator", "peer", "owner"):
         text = text.replace("{{" + key + "}}", profile[key])
-    for event, own in profile["event_names"].items():
-        text = re.sub(rf"(?<![\w-]){re.escape(event)}(?![\w-])", lambda _: own, text)
+    names = profile["event_names"]
+    if names:  # all at once: one name may take the place of another
+        any_name = "|".join(n.replace("-", "[- ]") for n in names)
+        text = re.sub(rf"(?<![\w-])(?:{any_name})(?![\w-])", lambda m: names[m[0].replace(" ", "-")], text)
     return text
 
 

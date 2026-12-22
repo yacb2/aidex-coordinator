@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # git sets GIT_EDITOR=: when the message does not come from an editor. From an editor it drops the lines that start with # and what
-# follows the scissors line, and those hold the branch name and the file list.
+# follows the scissors line, and those hold the branch name and the file list. With
+# another comment character or cleanup mode git may keep such a line: pre-push reads the final message.
+set -o pipefail
 check=(bash "$(dirname "$0")/../tests/test-public-denylist.sh" --stdin)
 if [ "${GIT_EDITOR:-}" = : ]; then "${check[@]}" < "$1"
-else sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "$1" | "${check[@]}"; fi
+else LC_ALL=C sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "$1" | "${check[@]}"; fi
