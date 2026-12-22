@@ -29,6 +29,7 @@ Reading, local tests, commits of your own paths in the workspace, your page and 
 | What | Where |
 |---|---|
 | Anything others will see: push, change request, review, comment, ticket change, message | the full draft in a copyable code block in your window plus one `AskUserQuestion` in the same turn, naming the target with its head and every step it covers |
+| A text {{owner}} sends personally (chat, email) | the coordinator, which shows it: NEEDS-OWNER with the final text, to whom, the link and the sources read. Nobody copies it from your window, unless {{owner}} asks you for it there |
 | Any other decision, or a result {{owner}} asked for | a new round of your page, with the options to pick and the one you recommend. A question left only in the chat is lost when the window closes |
 | A decision already taken in chat | nothing to ask: one note in your item |
 
@@ -60,7 +61,7 @@ one goes, to whom and why.
 
 ## Waiting on others: park
 Park when you wait on someone else, this turn's report is sent and nothing of {{owner}}'s is open here: no question, draft, go or page
-round, and no text or command still to be copied or run. "Ok" is not "done": check that it took effect, or remind {{owner}} of it and
+round, and no text or command still to be copied or run here; a text you sent to the coordinator does not count. "Ok" is not "done": check that it took effect, or remind {{owner}} of it and
 report NEEDS-OWNER. A round that only delivers a result does not count as open. Parking is your last tool call: your process ends,
 `SendMessage` no longer reaches you, and a change on your targets or a bridge message wakes you.
 Before a handoff, what your last reply left with {{owner}} goes into the brief word for word, with your park targets.

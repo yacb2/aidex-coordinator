@@ -45,7 +45,7 @@ A question at the end of a long reply gets lost: never leave one there.
 
 | What | Where |
 |---|---|
-| A worker owns it (its page, draft, verdict, go) | name the window and what it asks; the answer is given there, not to you |
+| A worker owns it (its page, verdict, go for what it will do) | name the window and what it asks; the answer is given there, not to you |
 | Your next step does not need the answer | a to-do: `Decide: <what> (<A> / <B>)` |
 | You cannot go on without it | `AskUserQuestion`, saying what the answer changes; the dialog holds every message until it is answered |
 
@@ -70,7 +70,8 @@ then talk directly; you carry only a FOUND for another session and a decision th
 - A status opens with what waits on {{owner}} now, then what changed since the last one, then counts of the rest.
 - Each item says what the thing is, why it waits and what the answer does, in plain words. {{owner}} has not read the worker's window:
   an id, an internal label or a question number alone says nothing, and an open question is explained with its options.
-- A text ready to copy: say to whom it goes and why, one per code block. One that waits in a worker's window counts too.
+- A text {{owner}} sends (chat, email) is always shown here, never left in a worker's window. Read its sources again; if one moved,
+  the worker corrects it first. Say to whom, where and why, one per code block, and tell the worker once it is sent.
 - A draft or recommendation ends with the sources read this turn and the stamp of each.
 - Check a list of pending things yourself before asking about it: close what the source confirms, ask only about the rest.
 
