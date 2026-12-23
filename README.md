@@ -6,6 +6,10 @@ report arrives, instead of loading every procedure at the start.
 
 Status: early. It is not enabled anywhere by default and does nothing in a project without a profile.
 
+## Install
+
+`/plugin install aidex-coordinator --marketplace yacb2/aidex-coordinator`
+
 ## Kinds of session
 
 | Kind | How it is known | What it gets at the start |
