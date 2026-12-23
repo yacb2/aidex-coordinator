@@ -8,14 +8,14 @@
 #   test-public-denylist.sh --commits <revs>   messages, added lines and file names of commits (git log arguments)
 #   test-public-denylist.sh --stdin            text
 #
-# List: $COORDINATOR_PUBLIC_DENYLIST, else .claude/public-denylist.txt beside the main checkout. Without a list the default mode
-# prints SKIP and exits 2; the other modes fail, so that a commit or push is refused.
+# List: $COORDINATOR_PUBLIC_DENYLIST, else .claude/public-denylist-aidex-coordinator.txt beside the main checkout. Without a list
+# the default mode prints SKIP and exits 2; the other modes fail, so that a commit or push is refused.
 # No \b in a term: git grep -E matches nothing with it on macOS; write (^|[^A-Za-z0-9]).
 set -uo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/test-public-denylist.sh"
 ROOT="$(dirname "$(dirname "$SELF")")"
 common="$(env -u GIT_DIR git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
-LIST="${COORDINATOR_PUBLIC_DENYLIST:-${common:+$(dirname "$common")/../.claude/public-denylist.txt}}"
+LIST="${COORDINATOR_PUBLIC_DENYLIST:-${common:+$(dirname "$common")/../.claude/public-denylist-aidex-coordinator.txt}}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/denylist.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -150,6 +150,14 @@ for bad in absent malformed empty; do
   check refused "$bad list, push" push "$TIP" "$HIT"
 done
 unset COORDINATOR_PUBLIC_DENYLIST
+# two public repos can share a workspace: only the list with this repo's name counts
+mkdir -p "$TMP/ws/.claude" "$TMP/ws/repo/tests" && cp "$SELF" "$TMP/ws/repo/tests/" && git init -q "$TMP/ws/repo"
+own() { printf '%s\n' "$1" | bash "$TMP/ws/repo/tests/test-public-denylist.sh" --stdin; }
+echo quuxle > "$TMP/ws/.claude/public-denylist.txt"
+check refused "only the list of another repo, clean text" own "generic"
+echo zorblax > "$TMP/ws/.claude/public-denylist-aidex-coordinator.txt"
+check refused "own list, own term" own "zorblax"
+check ok "own list, term of another repo" own "quuxle"
 [[ $FAIL -eq 0 ]] || exit 1
 
 cd "$ROOT" || exit 1
