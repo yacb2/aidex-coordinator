@@ -87,6 +87,9 @@ def load(path):
             raise ProfileError(f"{path}: 'launch_settings' has {pattern!r}, not a regular expression: {e}")
     if not all(re.fullmatch(r"[A-Z_][A-Z0-9_]*", k) for k in given.get("worker_env", {})):
         raise ProfileError(f"{path}: 'worker_env' takes names of variables, in capitals")
+    for key in ("related_command", "park_check", "day_command", "tracker_command"):
+        given[key] = [os.path.expanduser(a) for a in given.get(key, [])]
+    given["worker_env"] = {k: os.path.expanduser(v) for k, v in given.get("worker_env", {}).items()}
     return {**DEFAULTS, **given}
 
 

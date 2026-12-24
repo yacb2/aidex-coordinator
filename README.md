@@ -60,8 +60,8 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `window_commands` | `""` | folder with `open.sh`, `attach.sh`, `detach.sh` and `close.sh`, which move sessions between terminal windows; without it `sessions` opens and closes nothing and `open` prints the command to type |
 | `tiler_space` | `""` | space that Tatami Grid tiles after each window command; not used where `tatami` is not installed |
 | `launch_settings` | `{}` | Claude Code settings file by session name, for example `{"^review ": "launch/review.json"}`; the first expression found in the name counts |
-| `worker_env` | `{}` | more environment variables for a worker, besides its marker |
-| `related_command` | `[]` | command that prints the work related to the references it gets (`shop#40`, `AC-12`); runs in the project folder. What it could not read it says in that same output |
+| `worker_env` | `{}` | more environment variables for a worker, besides its marker; a `~` at the start of a value is expanded |
+| `related_command` | `[]` | command that prints the work related to the references it gets (`shop#40`, `AC-12`); runs in the project folder. What it could not read it says in that same output, at its end: of more than 20 lines the prompt gets the first 15, the last 5 and how to see the rest |
 | `park_check` | `[]` | command that tells whether the owner has a pending step on the targets of a park, given as `pr <owner/repo>#<n>` and `ticket <KEY>-<n>`: exit 4 and its text refuse the park, 0 lets it, anything else is said and lets it |
 | `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails |
 | `code_owners` | `[]` | GitHub accounts and organizations whose open changes `day` looks at, with `gh` |
@@ -69,7 +69,8 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 
 `open.sh` is called as `open.sh --env K=V... [--settings <file>] <folder> <name> <prompt>`, the others with the name of the session.
 
-In the fields that name a folder or a file, `~` is expanded and a relative path starts at the project folder.
+In the fields that name a folder or a file, `~` is expanded and a relative path starts at the project folder. A `~` at the start
+of a word of a command is expanded too, and the command runs in the project folder.
 
 The folder `coordinator/` beside that file holds the project's own texts, all optional: `core-extra.md` (coordinator),
 `worker-extra.md`, `session.md`, and `events/<kind>/<EVENT>.md`, added after the plugin's. In all of them, and in the plugin's texts, `{{coordinator}}`, `{{peer}}` and `{{owner}}` are replaced.

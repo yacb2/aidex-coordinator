@@ -162,6 +162,15 @@ class Siblings(Base):
         self.profile(related_command=["true"])
         self.assertEqual(self.body(), "none found")
 
+    def test_a_long_list_is_cut_in_the_middle_with_its_count(self):
+        for n in (20, 21, 71):
+            with self.subTest(lines=n):
+                command = ["sh", "-c", f"seq {n}", "x"]
+                self.profile(related_command=command)
+                every = [str(i) for i in range(1, n + 1)]
+                cut = [f"({n - 20} more lines, not shown. All of them, from {self.tmp}: {ow.shlex.join([*command, 'AC-12'])})"]
+                self.assertEqual(self.body().split("\n"), every if n == 20 else every[:15] + cut + every[-5:])
+
     def test_a_command_that_fails_opens_nothing(self):
         self.profile(related_command=["sh", "-c", "echo tracker down >&2; exit 3"])
         self.refused("exited 3: tracker down", text=self.text)
@@ -212,6 +221,16 @@ class Launch(Base):
         argv = self.open("--folder", "web")[1]
         self.assertEqual(argv[:5], ["--env", "TRACE=a b=c", "--env", "ACME_WORKER=hub", str(self.tmp / "web")])
         self.refused("folder is not there", "--folder", "nope")
+
+    def test_a_home_path_of_the_profile_is_expanded(self):
+        path = self.tmp / ".context/profiles/coordinator.json"
+        with mock.patch.dict(os.environ, {"HOME": "/home/robin"}):
+            for key in ("related_command", "park_check", "day_command", "tracker_command"):
+                with self.subTest(key=key):
+                    self.profile(**{key: ["~/bin/x", "--in", "~/data", "--in=~/data"]})
+                    self.assertEqual(ow.prof.load(path)[key], ["/home/robin/bin/x", "--in", "/home/robin/data", "--in=~/data"])
+            self.profile(worker_env={"DATA": "~/data", "TRACE": "a~b"})
+            self.assertEqual(self.open()[1][:4], ["--env", "DATA=/home/robin/data", "--env", "TRACE=a~b"])
 
     def test_a_wrong_profile_opens_nothing(self):
         for value, word in [({"launch_settings": {"(": "x"}}, "regular expression"), ({"worker_env": {"a b": "x"}}, "in capitals"),

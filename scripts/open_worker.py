@@ -24,6 +24,7 @@ import window  # noqa: E402
 STEPS = 10
 SIBLINGS_STEP = 5
 PLACEHOLDER = "{{SIBLINGS}}"
+FIRST, LAST = 15, 5  # lines of the related work kept in a prompt; the last ones may say what could not be read
 TEMPLATE = HERE.parent / "skills/open/worker-prompt.md"
 # The bold label is what tells a step from an item of a numbered list inside one.
 STEP = re.compile(r"(?:#{1,6}\s+)?(\d+)\.\s+(?=\*\*)")
@@ -79,15 +80,19 @@ def siblings(p, project, name, works, sessions):
     if not works and not references(name):
         raise Refused(f"the prompt has {PLACEHOLDER} and the name carries no reference: pass --work <shop#40 or AC-12>")
     if p["related_command"]:
+        command = [*p["related_command"], *(works or references(name))]
         try:
-            r = subprocess.run([*p["related_command"], *(works or references(name))], capture_output=True, text=True, timeout=120, cwd=project)
+            r = subprocess.run(command, capture_output=True, text=True, timeout=120, cwd=project)
         except (OSError, subprocess.SubprocessError) as e:
             raise Refused(f"the related_command failed: {e}")
         if r.returncode:
             raise Refused(f"the related_command exited {r.returncode}: {(r.stderr or r.stdout).strip()[:300]}")
         if r.stderr.strip():
             print(f"related_command: {r.stderr.strip()[:300]}", file=sys.stderr)
-        return r.stdout.strip() or "none found"
+        lines = r.stdout.strip().split("\n")
+        if len(lines) > FIRST + LAST:
+            lines[FIRST:-LAST] = [f"({len(lines) - FIRST - LAST} more lines, not shown. All of them, from {project}: {shlex.join(command)})"]
+        return "\n".join(lines) or "none found"
     wanted = set().union(*(turns.refs(w)[0] for w in works)) if works else set().union(*turns.refs(name))
     same = [f"- {s['name']} ({s['status']})" for s in sessions if set().union(*turns.refs(s["name"])) & wanted]
     return ("\n".join(same or ["- no session names the same work"])
