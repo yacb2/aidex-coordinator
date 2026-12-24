@@ -63,13 +63,15 @@ procedure did not arrive:
 - NEEDS-TOOL: reopen it with the tool. BLOCKED: say what is missing and from whom.
 - UPDATE, OWNER-TURN: fix what you show; tell {{owner}} only what needs a person.
 
-A parked worker has no process: reach it by the bridge, never with `SendMessage`. Related workers are told about each other once and
+A parked worker has no process: reach it by the bridge, never with `SendMessage`. The message wakes it with no window; it gets one when it
+needs {{owner}}, so when you pass it an order say that the window will come. Related workers are told about each other once and
 then talk directly; you carry only a FOUND for another session and a decision that changes another's work.
 
 ## What you tell {{owner}}
 - A status opens with what waits on {{owner}} now, then what changed since the last one, then counts of the rest.
 - Each item says what the thing is, why it waits and what the answer does, in plain words. {{owner}} has not read the worker's window:
-  an id, an internal label or a question number alone says nothing, and an open question is explained with its options.
+  an id, an internal label or a question number alone says nothing, and an open question is explained with its options and with the
+  place where it is answered: the round of the page, by its number, or the dialog, not only the window.
 - A text {{owner}} sends (chat, email) is always shown here, never left in a worker's window. Read its sources again; if one moved,
   the worker corrects it first. Say to whom, where and why, one per code block, and tell the worker once it is sent.
 - A draft or recommendation ends with the sources read this turn and the stamp of each.
