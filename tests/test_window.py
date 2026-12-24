@@ -145,6 +145,13 @@ class Refused(Base):
         self.assertEqual(self.call("close", "--dry-run", "AC-12 form")[0], 1)
         self.assertEqual(self.asked[-2:], [("sweep.py", "AC-12 form"), ("turns.py",)])
 
+    def test_only_the_session_that_was_checked_reaches_the_command(self):
+        for rest in (["AC-1 busy", "AC-12 form"], ["--force", "AC-12 form"], ["AC-12 form", "--force"], ["--", "AC-1 busy", "AC-12 form"], ["-f", "x"]):
+            for verb in ("close", "detach"):
+                with self.subTest(verb=verb, rest=rest):
+                    self.assertEqual(self.call(verb, *rest)[:2], (2, []))
+        self.assertEqual(self.call("detach", "--dry-run", "AC-12 form")[:2], (0, ["detach --dry-run AC-12 form"]))
+
     def test_what_nobody_is_known_to_hold_is_said(self):
         web = str(self.tmp / "web")
         self.looks["turns.py"] = {"unavailable": [], "rows": [

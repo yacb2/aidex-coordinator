@@ -100,8 +100,9 @@ def main(args):
         return 1
     command = os.path.join(prof.folder(path, p["window_commands"]), verb + ".sh")
     if verb in ("close", "detach"):
-        if not rest:
-            print(f"window: {verb} takes the name of a session", file=sys.stderr)
+        # Only the session that is checked here may reach the command, and nothing that turns its own checks off.
+        if len([a for a in rest if a != "--dry-run"]) != 1 or rest[-1].startswith("-"):
+            print(f"window: {verb} takes [--dry-run] and the name of one session", file=sys.stderr)
             return 2
         reason = why_not(verb, rest[-1], keep)
         if reason:
