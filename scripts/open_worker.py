@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""open_worker.py <name> --prompt-file <file> [--folder <dir>] [--settings <file>] [--work <reference>]... [--dry-run]
+
+Opens a worker from a first prompt written on the ten steps of skills/open/worker-prompt.md. Refuses, opening nothing: a first line
+that is not the name, a step missing, empty or as in the template, a name in use, {{SIBLINGS}} with no reference to look for.
+{{SIBLINGS}} becomes the output of the profile's related_command, or the sessions that name the same work. The settings file comes from the name, by
+launch_settings. With no window_commands in the profile it prints the command for the owner to type.
+"""
+import argparse
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent / "hooks"), str(HERE)]
+import coordinator_profile as prof  # noqa: E402
+import turns  # noqa: E402
+import window  # noqa: E402
+
+STEPS = 10
+SIBLINGS_STEP = 5
+PLACEHOLDER = "{{SIBLINGS}}"
+TEMPLATE = HERE.parent / "skills/open/worker-prompt.md"
+# The bold label is what tells a step from an item of a numbered list inside one.
+STEP = re.compile(r"(?:#{1,6}\s+)?(\d+)\.\s+(?=\*\*)")
+LABEL = re.compile(r"\*\*[^*\n]*:\*\*|\*\*[^*\n]+\*\*:")
+CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+
+
+class Refused(Exception):
+    pass
+
+
+def split_steps(text):
+    """{number: its lines without the label}. The first line stands for step 1; each other step starts a line with its number and
+    a bold label, in order, outside fences."""
+    lines = text.split("\n")
+    bodies, fenced = {1: [lines[0]]}, False
+    for line in lines[1:]:
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        m = None if fenced else STEP.match(line)
+        if m and int(m[1]) == len(bodies) + 1 <= STEPS:
+            bodies[len(bodies) + 1] = [LABEL.sub("", line[m.end():], count=1)]
+        else:
+            bodies[len(bodies)].append(line)
+    return bodies
+
+
+def check_prompt(name, text):
+    first = text.split("\n")[0]
+    if first != name:
+        raise Refused(f"the first line of the prompt must be the name alone: {name!r}, not {first!r}")
+    bodies, template = split_steps(text), split_steps(TEMPLATE.read_text())
+    if len(bodies) < STEPS:
+        n = len(bodies) + 1
+        raise Refused(f"the prompt has no step {n}. after step {n - 1}.: a step starts a line, as in '{n}. **Label:** text'")
+
+    def bare(body):
+        return re.sub(r"[\s*]", "", "".join(body))
+
+    empty = [str(n) for n, body in bodies.items() if not bare(body)]
+    if empty:
+        raise Refused(f"empty step {', '.join(empty)}")
+    same = [str(n) for n, body in bodies.items() if n != SIBLINGS_STEP and bare(body) == bare(template[n])]
+    if same:
+        raise Refused(f"step {', '.join(same)} as it is in the template: write what holds for this worker")
+
+
+def siblings(p, project, name, works, sessions):
+    wrong = [w for w in works if not turns.refs(w)[0]]
+    if wrong:
+        raise Refused(f"{', '.join(map(repr, wrong))} is not a reference: --work takes shop#40 or AC-12")
+    if not works and not references(name):
+        raise Refused(f"the prompt has {PLACEHOLDER} and the name carries no reference: pass --work <shop#40 or AC-12>")
+    if p["related_command"]:
+        try:
+            r = subprocess.run([*p["related_command"], *(works or references(name))], capture_output=True, text=True, timeout=120, cwd=project)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Refused(f"the related_command failed: {e}")
+        if r.returncode:
+            raise Refused(f"the related_command exited {r.returncode}: {(r.stderr or r.stdout).strip()[:300]}")
+        if r.stderr.strip():
+            print(f"related_command: {r.stderr.strip()[:300]}", file=sys.stderr)
+        return r.stdout.strip() or "none found"
+    wanted = set().union(*(turns.refs(w)[0] for w in works)) if works else set().union(*turns.refs(name))
+    same = [f"- {s['name']} ({s['status']})" for s in sessions if set().union(*turns.refs(s["name"])) & wanted]
+    return ("\n".join(same or ["- no session names the same work"])
+            + "\nOnly the sessions under the project roots were looked at, not changes nor tickets.")
+
+
+def references(name):
+    """The changes and tickets that a name carries, as a person writes them."""
+    changes = re.findall(r"[\w./-]*\w#[0-9]+", name)
+    return changes or re.findall(r"\b[A-Z][A-Z0-9]*-[0-9]+\b", name)[:1]
+
+
+def plan(args):
+    """(profile, arguments of the window command, sessions)."""
+    path = prof.path_of({})
+    p = prof.load(path)
+    project = path.parents[2]
+    try:
+        text = pathlib.Path(args.prompt_file).read_text().strip("\n")
+    except (OSError, ValueError) as e:
+        raise Refused(f"the prompt file cannot be read: {e}")
+    check_prompt(args.name, text)
+    if prof.kind(p, args.name) == "coordinator":
+        raise Refused(f"{args.name!r} is the name of the coordinator")
+    found = window.look("sweep.py")
+    if found is None:
+        raise Refused("the sweep failed, so nobody knows whether the name is in use")
+    same = window.look("sweep.py", args.name)
+    if same is None:
+        raise Refused("the sweep failed, so nobody knows whether the name is in use")
+    if same["sessions"]:
+        raise Refused(f"a session is already called {args.name!r}: reach that one, or choose another name")
+    if same["unreadable"]:
+        raise Refused(f"the name of the live session with pid {same['unreadable'][0]} cannot be read now, so it may be this one: try again")
+    if PLACEHOLDER in text:
+        text = text.replace(PLACEHOLDER, siblings(p, project, args.name, args.work or [], found["sessions"]))
+    text = text.replace("\t", "    ")
+    if CONTROL.search(text):  # a window command may type the prompt in a terminal, where a control character is a key
+        raise Refused(f"the prompt has a control character: {CONTROL.search(text)[0]!r}")
+    settings = args.settings or next((f for pattern, f in p["launch_settings"].items() if re.search(pattern, args.name)), "")
+    settings = prof.folder(path, settings)
+    if settings and not os.path.isfile(settings):
+        raise Refused(f"the settings file is not there: {settings}")
+    folder = prof.folder(path, args.folder or ".")
+    if not os.path.isdir(folder):
+        raise Refused(f"the folder is not there: {folder}")
+    if not prof.exists(pathlib.Path(folder) / ".context/profiles/coordinator.json"):
+        raise Refused(f"the folder has no profile, so the worker would start without its rules: {folder}")
+    argv = []
+    env = {**p["worker_env"], p["worker_marker"]: p["coordinator"], **({prof.SETTINGS: settings} if settings else {})}
+    for key, value in env.items():
+        argv += ["--env", f"{key}={value}"]
+    return p, [*argv, *(["--settings", settings] if settings else []), folder, args.name, text], found["sessions"]
+
+
+def by_hand(argv, prompt_file, dry):
+    """The command that opens the worker, with the finished prompt in a file of its own beside the one given."""
+    folder, name, text = argv[-3:]
+    ready = pathlib.Path(prompt_file).resolve().with_suffix(f".{re.sub(r'[^A-Za-z0-9]+', '-', name)}.ready.md")
+    if not dry:
+        try:
+            ready.write_text(text)
+        except OSError as e:
+            raise Refused(f"the finished prompt cannot be written: {e}")
+    env = [argv[i + 1] for i, a in enumerate(argv[:-3]) if a == "--env"]
+    settings = argv[argv.index("--settings"):][:2] if "--settings" in argv[:-3] else []
+    return f'cd {shlex.quote(folder)} && env {shlex.join([*env, "claude", "--name", name, *settings])} "$(cat {shlex.quote(str(ready))})"'
+
+
+def waiting(sessions, own):
+    """What the owner still has to read or answer, by session."""
+    for s in sessions:
+        r = s["before"] or s["report"]
+        if r and r["event"] in ("NEEDS-OWNER", "PAGE-READY") and (s["ownerAt"] or 0) < (r["at"] or 0):
+            yield f"{s['name']}: {own.get(r['event'], r['event'])}: {r['body']}"
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="open_worker.py")
+    ap.add_argument("name")
+    ap.add_argument("--prompt-file", required=True)
+    ap.add_argument("--folder")
+    ap.add_argument("--settings")
+    ap.add_argument("--work", action="append")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+    try:
+        p, command, sessions = plan(args)
+        typed = "" if p["window_commands"] else by_hand(command, args.prompt_file, args.dry_run)
+    except (Refused, prof.ProfileError) as e:
+        print(f"refused, nothing opened: {e}", file=sys.stderr)
+        return 1
+    if args.dry_run:
+        print(typed or "\n".join(command))
+        return 0
+    if typed:
+        code = 0
+        print(f"to type in a terminal, this project opens no windows:\n{typed}")
+    else:
+        code = window.main(["open", *command])
+        print(f"opened: {args.name}" if code == 0 else f"the window command failed with {code}")
+    for line in waiting(sessions, p["event_names"]):
+        print(f"still waits on the owner: {line}")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

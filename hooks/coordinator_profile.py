@@ -6,6 +6,7 @@ import re
 import subprocess
 
 LIMIT = 9500
+SETTINGS = "AIDEX_COORDINATOR_SETTINGS"  # the settings file a worker was opened with, so that park can record it
 DEFAULTS = {
     "coordinator": "coordinator",
     "peer": "",
@@ -24,6 +25,10 @@ DEFAULTS = {
     "test_lock": "",
     "window_commands": "",
     "tiler_space": "",
+    "launch_settings": {},
+    "worker_env": {},
+    "related_command": [],
+    "park_check": [],
 }
 
 
@@ -72,6 +77,13 @@ def load(path):
         raise ProfileError(f"{path}: 'event_names' takes capitals joined by hyphens, each own name once")
     if not all(re.fullmatch(r"[1-9][0-9]{0,4}", p) and int(p) <= 65535 for p in given.get("ports", [])):
         raise ProfileError(f"{path}: 'ports' takes port numbers from 1 to 65535")
+    for pattern in given.get("launch_settings", {}):
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            raise ProfileError(f"{path}: 'launch_settings' has {pattern!r}, not a regular expression: {e}")
+    if not all(re.fullmatch(r"[A-Z_][A-Z0-9_]*", k) for k in given.get("worker_env", {})):
+        raise ProfileError(f"{path}: 'worker_env' takes names of variables, in capitals")
     return {**DEFAULTS, **given}
 
 

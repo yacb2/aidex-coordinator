@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""scripts/open_worker.py with the sweep answered by the test and the window command replaced by one that writes its arguments."""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("open_worker", ROOT / "scripts/open_worker.py")
+ow = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ow)
+
+NAME = "AC-12 login form"
+
+
+def prompt(name=NAME, **change):
+    steps = {n: f"{n}. **Label:** text {n}" for n in range(2, 11)}
+    steps.update({int(k[1:]): v for k, v in change.items()})
+    return "\n".join([name, "", *[s for s in steps.values() if s is not None]]) + "\n"
+
+
+def session(name, status="idle", report=None, before=None, owner=None):
+    return {"name": name, "status": status, "report": report, "before": before, "ownerAt": owner}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        (self.tmp / ".context/profiles").mkdir(parents=True)
+        (self.tmp / "win").mkdir()
+        (self.tmp / "win/open.sh").write_text(f'for a in "$@"; do printf "%s\\0" "$a"; done > "{self.tmp}/opened"\n')
+        self.sessions, self.unreadable = [], []
+        for p in (mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.tmp)}), mock.patch.object(ow.window, "look", self.look)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.profile()
+
+    def look(self, script, *names):
+        if self.sessions is None or names and self.sessions == "only the first look":
+            return None
+        listed = self.sessions if isinstance(self.sessions, list) else []
+        return {"sessions": [s for s in listed if not names or s["name"] in names], "unreadable": self.unreadable}
+
+    def profile(self, **value):
+        (self.tmp / ".context/profiles/coordinator.json").write_text(json.dumps({"window_commands": "win", "coordinator": "hub", **value}))
+
+    def open(self, *args, name=NAME, text=None):
+        """(exit code, arguments that the window command got or None, what was printed)."""
+        (self.tmp / "opened").unlink(missing_ok=True)
+        (self.tmp / "p.md").write_text(prompt(name) if text is None else text)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = ow.main([name, "--prompt-file", str(self.tmp / "p.md"), *args])
+        opened = self.tmp / "opened"
+        return code, opened.read_text().split("\0")[:-1] if opened.exists() else None, out.getvalue()
+
+    def refused(self, word, *args, **kw):
+        code, opened, out = self.open(*args, **kw)
+        self.assertEqual((code, opened), (1, None), out)
+        self.assertIn(word, out)
+
+
+class Prompt(Base):
+    def test_a_complete_prompt_opens(self):
+        code, argv, out = self.open()
+        self.assertEqual((code, argv), (0, ["--env", "AIDEX_COORDINATOR_WORKER=hub", str(self.tmp), NAME, prompt().strip()]))
+        self.assertEqual(out, f"opened: {NAME}\n")
+
+    def test_accepted_shapes(self):
+        for label, text in [
+            ("headings", prompt(s4="## 4. **What changes:** it")), ("the text on the next line", prompt(s4="4. **What changes:**\nthe form")),
+            ("a list inside a step", prompt(s3="3. **Why:** these\n1. one\n2. two\n3. three\n4. four\n5. five")),
+            ("a fence with a number", prompt(s3="3. **Why:** this\n  ```\n4. **x:** y\n  ```")), ("all of it bold", prompt(s10="10. **Read the ticket.**")), ("the colon outside", prompt(s3="3. **Why**: x")),
+            ("something after step 10", prompt() + "\n11. **More:**\n"), ("lines before the name", "\n" + prompt()),
+        ]:
+            with self.subTest(label):
+                self.assertEqual(self.open(text=text)[0], 0, self.open(text=text)[2])
+
+    def test_refused_shapes(self):
+        for label, text, word in [
+            ("empty", "", "first line"), ("another name", prompt("AC-13 x"), "first line"), ("a longer first line", prompt(NAME + "."), "first line"),
+            ("other capitals", prompt(NAME.lower()), "first line"), ("no step 5", prompt(s5=None), "no step 5. after step 4."),
+            ("no last step", prompt(s10=None), "no step 10."), ("out of order", prompt(s4="5. **L:** x", s5="4. **L:** y"), "no step 5. after step 4."),
+            ("only the label", prompt(s6="6. **Depth:**"), "empty step 6"), ("the colon outside, no text", prompt(s6="6. **Depth**:"), "empty step 6"),
+            ("two empty", prompt(s6="6. **D:**", s7="7. **S:** * "), "empty step 6, 7"), ("a step inside a fence", prompt(s5="```\n5. **L:** x\n```"), "no step 5."),
+            ("inside the other fence", prompt(s5="~~~\n5. **L:** x\n~~~"), "no step 5."), ("no label", prompt(s3="3. because"), "no step 3."),
+            ("a list in the place of a step", prompt(s3="3. **Why:** these\n1. a\n2. b\n3. c\n4. d", s4=None), "no step 4."),
+            ("a list before an empty step", prompt(s3="3. **Why:** these\n3. c\n4. d", s4="4. **What changes:**"), "empty step 4"),
+            ("a control key", prompt(s3="3. **Why:** a\x03\nrun"), "control character"), ("colour", prompt(s3="3. **Why:** \x1b[31mred"), "control character"),
+        ]:
+            with self.subTest(label):
+                self.refused(word, text=text)
+
+    def test_a_step_left_as_in_the_template_is_refused(self):
+        steps = ow.split_steps((ROOT / "skills/open/worker-prompt.md").read_text())
+        self.assertEqual(sorted(steps), list(range(1, 11)))
+        self.assertEqual("\n".join(steps[5]).count(ow.PLACEHOLDER), 1)
+        template = (ROOT / "skills/open/worker-prompt.md").read_text().split("\n", 1)[1]
+        self.refused("step 2, 3, 4, 6, 7, 8, 9, 10 as it is in the template", text=NAME + "\n" + template)
+        old = next(line for line in template.split("\n") if line.startswith("10. "))
+        self.refused("step 10 as it is", text=prompt(s10=old))
+        self.assertEqual(self.open(text=prompt(s5="5. **Siblings:** the related changes, tickets and sessions. They are your park targets too.\n{{SIBLINGS}}"))[0], 0)
+
+    def test_a_tab_does_not_reach_the_terminal(self):
+        self.assertIn("a    b", self.open(text=prompt(s3="3. **Why:** a\tb"))[1][-1])
+
+    def test_no_prompt_file(self):
+        out = io.StringIO()
+        with contextlib.redirect_stderr(out):
+            self.assertEqual(ow.main([NAME, "--prompt-file", "/nowhere/p.md"]), 1)
+        self.assertIn("cannot be read", out.getvalue())
+
+
+class Name(Base):
+    def test_a_name_in_use_is_refused(self):
+        self.sessions = [session(NAME, "parked")]
+        self.refused("already called")
+        self.sessions = [session(NAME + " (2)")]
+        self.assertEqual(self.open()[0], 0)
+        self.sessions = None
+        self.refused("the sweep failed")
+        self.sessions = "only the first look"
+        self.refused("the sweep failed")
+        self.sessions, self.unreadable = [], [4242]
+        self.refused("4242")
+
+    def test_the_name_of_the_coordinator_is_refused(self):
+        for name in ("hub", "HUB", "hub (2)"):
+            self.refused("coordinator", name=name)
+        self.assertEqual(self.open(name="hub notes")[0], 0)
+
+
+class Siblings(Base):
+    text = prompt(s5="5. **Siblings:**\n{{SIBLINGS}}")
+
+    def body(self, *args, **kw):
+        code, argv, out = self.open(*args, text=self.text.replace(NAME, kw.get("name", NAME)), **kw)
+        self.assertEqual(code, 0, out)
+        return argv[-1].split("5. **Siblings:**\n")[1].split("\n6.")[0]
+
+    def test_the_command_of_the_project_gets_the_references(self):
+        self.profile(related_command=["sh", "-c", 'echo "$PWD: $*"', "x"])
+        self.assertEqual(self.body(), f"{self.tmp}: AC-12")
+        self.assertEqual(self.body("--work", "shop#4", "--work", "AC-3"), f"{self.tmp}: shop#4 AC-3")
+        self.assertEqual(self.body(name="review acme/shop-front#40 for AC-12"), f"{self.tmp}: acme/shop-front#40")
+        self.assertEqual(self.body(name="AC-9 blocks AC-12"), f"{self.tmp}: AC-9")
+        self.profile(related_command=["true"])
+        self.assertEqual(self.body(), "none found")
+
+    def test_a_command_that_fails_opens_nothing(self):
+        self.profile(related_command=["sh", "-c", "echo tracker down >&2; exit 3"])
+        self.refused("exited 3: tracker down", text=self.text)
+        self.profile(related_command=["sh", "-c", "echo no access; exit 1"])
+        self.refused("exited 1: no access", text=self.text)
+        self.profile(related_command=["printf", "a\\033b"])
+        self.refused("control character", text=self.text)
+        with mock.patch.object(ow.subprocess, "run", side_effect=subprocess.TimeoutExpired("x", 1)):
+            self.refused("related_command failed", text=self.text)
+        self.profile(related_command=["/nowhere/related"])
+        self.refused("related_command failed", text=self.text)
+
+    def test_without_a_command_the_sessions_that_name_the_work(self):
+        self.sessions = [session("review shop#40 for AC-12", "parked"), session("AC-120 x"), session("notes")]
+        self.assertEqual(self.body(), "- review shop#40 for AC-12 (parked)\nOnly the sessions under the project roots were looked at, not changes nor tickets.")
+        self.sessions = [session("AC-12 login"), session("AC-9 x")]
+        self.assertIn("- AC-12 login (idle)", self.body(name="review shop#40 for AC-12"))
+        self.assertIn("- AC-12 login (idle)", self.body(name="AC-9 blocks AC-12"))
+        self.assertNotIn("AC-12", self.body("--work", "AC-9"))
+        self.sessions = []
+        self.assertIn("no session names the same work", self.body())
+
+    def test_no_reference(self):
+        for command in ([], ["true"]):
+            self.profile(related_command=command)
+            for work in ("#40", "40", "shop", ""):
+                self.refused("not a reference", "--work", work, text=self.text)
+        self.refused("--work", name="tidy the docs", text=self.text.replace(NAME, "tidy the docs"))
+
+
+class Launch(Base):
+    def test_the_settings_come_from_the_name(self):
+        for f in ("review.json", "ticket.json"):
+            (self.tmp / f).write_text("{}")
+        self.profile(launch_settings={"^review ": "review.json", "[A-Z]+-[0-9]+": "ticket.json", "^gone": "gone.json"})
+        for name, want in [("review shop#1 for AC-12", ["review.json"]), (NAME, ["ticket.json"]), ("Review of docs", [])]:
+            with self.subTest(name=name):
+                argv = self.open(name=name)[1]
+                self.assertEqual(argv[2:-3], [x for f in want for x in ("--env", f"AIDEX_COORDINATOR_SETTINGS={self.tmp / f}", "--settings", str(self.tmp / f))])
+        self.assertEqual(self.open("--settings", "review.json")[1][4:6], ["--settings", str(self.tmp / "review.json")])
+        self.refused("settings file is not there", name="gone x")
+
+    def test_environment_and_folder(self):
+        (self.tmp / "web/.context").mkdir(parents=True)
+        self.profile(worker_marker="ACME_WORKER", worker_env={"TRACE": "a b=c", "ACME_WORKER": "ignored"})
+        self.refused("no profile", "--folder", "web")
+        shutil.copytree(self.tmp / ".context/profiles", self.tmp / "web/.context/profiles")
+        argv = self.open("--folder", "web")[1]
+        self.assertEqual(argv[:5], ["--env", "TRACE=a b=c", "--env", "ACME_WORKER=hub", str(self.tmp / "web")])
+        self.refused("folder is not there", "--folder", "nope")
+
+    def test_a_wrong_profile_opens_nothing(self):
+        for value, word in [({"launch_settings": {"(": "x"}}, "regular expression"), ({"worker_env": {"a b": "x"}}, "in capitals"),
+                            ({"worker_env": {"lower": "x"}}, "in capitals"), ({"related_command": "gh"}, "must be list")]:
+            with self.subTest(value=value):
+                self.profile(**value)
+                self.refused(word)
+
+    def test_a_dry_run_opens_nothing(self):
+        code, opened, out = self.open("--dry-run")
+        self.assertEqual((code, opened), (0, None))
+        self.assertIn("AIDEX_COORDINATOR_WORKER=hub", out)
+
+    def test_a_window_command_that_fails(self):
+        (self.tmp / "win/open.sh").write_text("exit 7")
+        self.assertEqual(self.open()[::2], (7, "the window command failed with 7\n"))
+
+    def type_it(self, line):
+        fake = self.tmp / "claude"
+        fake.write_text('#!/bin/sh\necho "$PWD|$AIDEX_COORDINATOR_WORKER"; for a in "$@"; do echo "<$a>"; done\n')
+        fake.chmod(0o755)
+        return subprocess.run(["sh", "-c", line], capture_output=True, text=True, cwd="/",
+                              env={**os.environ, "PATH": f"{self.tmp}:{os.environ['PATH']}"}).stdout
+
+    def test_without_window_commands_the_command_to_type_works(self):
+        (self.tmp / "s'1.json").write_text("{}")
+        web = self.tmp / "my web"
+        self.profile(window_commands="", launch_settings={"AC": "s'1.json"})
+        shutil.copytree(self.tmp / ".context", web / ".context")
+        (web / "p 1.md").write_text(prompt(s2="2. **Task:** say \"$HOME\" and 'x'"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ow.main([NAME, "--prompt-file", str(web / "p 1.md"), "--folder", "my web"]), 0)
+        got = self.type_it(out.getvalue().split("\n")[1])
+        self.assertEqual(got.split("\n")[:6], [f"{web}|hub", "<--name>", f"<{NAME}>", "<--settings>", f"<{self.tmp}/s'1.json>", f"<{NAME}"])
+        self.assertIn("say \"$HOME\" and 'x'", got)
+
+    def test_two_by_hand_from_one_file_keep_their_own_prompt(self):
+        self.profile(window_commands="")
+        lines = [self.open(name=name)[2].split("\n")[1] for name in ("AC-1 a", "AC-2 b")]
+        self.assertIn("<AC-1 a\n", self.type_it(lines[0]))
+        with mock.patch.object(pathlib.Path, "write_text", side_effect=PermissionError("read-only")):
+            out = io.StringIO()
+            with contextlib.redirect_stderr(out):
+                self.assertEqual(ow.main([NAME, "--prompt-file", str(self.write())]), 1)
+        self.assertIn("refused, nothing opened", out.getvalue())
+
+    def write(self):
+        with open(self.tmp / "p.md", "w") as f:
+            f.write(prompt())
+        return self.tmp / "p.md"
+
+    def test_a_dry_run_by_hand_shows_the_command_and_writes_nothing(self):
+        self.profile(window_commands="")
+        before = set(self.tmp.iterdir()) | {self.tmp / "p.md"}
+        self.assertIn(f"claude --name '{NAME}'", self.open("--dry-run")[2])
+        self.assertEqual(set(self.tmp.iterdir()), before)
+
+
+class Waiting(Base):
+    def test_what_still_waits_on_the_owner_is_named(self):
+        ask, page = {"event": "NEEDS-OWNER", "body": "a go", "at": 100}, {"event": "PAGE-READY", "body": "round 2", "at": 100}
+        update = {"event": "UPDATE", "body": "x", "at": 200}
+        self.profile(event_names={"NEEDS-OWNER": "NEEDS-ROBIN"})
+        self.sessions = [session("a", report=ask), session("b", report=update, before=page, owner=99), session("c", report=ask, owner=101),
+                         session("d", report=update), session("e"), session("f", report={"event": "BLOCKED", "body": "z", "at": 100})]
+        self.assertEqual(self.open()[2].split("\n")[1:-1],
+                         ["still waits on the owner: a: NEEDS-ROBIN: a go", "still waits on the owner: b: PAGE-READY: round 2"])
+
+
+if __name__ == "__main__":
+    unittest.main()

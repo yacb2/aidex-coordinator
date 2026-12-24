@@ -30,6 +30,8 @@ coordinator's messages and of its own wake. A report quoted inside another text 
 
 | Skill | What it does |
 |---|---|
+| `open` | open a worker with a complete first prompt, its related work and the launch its name asks for |
+| `park` | leave a session that waits on others: what wakes it is recorded and its process ends; the watcher that wakes it is not here yet |
 | `sessions` | look at the sessions, reach one, show, detach or close it, parked ones too |
 | `turns` | who holds each shared port, compose project and simulator, and how a turn is granted |
 
@@ -54,8 +56,14 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `ports` | `[]` | shared ports `turns` always shows, for example `["3000"]` |
 | `shared_stack` | `""` | folder of the compose project that everyone shares, the one its compose file runs in; `turns` marks it as shared and it is never a turn |
 | `test_lock` | `""` | file that the end-to-end tests keep locked while they run; `sessions` says who has it, from the first line of `<file>.holder` |
-| `window_commands` | `""` | folder with `open.sh`, `attach.sh`, `detach.sh` and `close.sh`, which move sessions between terminal windows; without it `sessions` works but opens and closes nothing |
+| `window_commands` | `""` | folder with `open.sh`, `attach.sh`, `detach.sh` and `close.sh`, which move sessions between terminal windows; without it `sessions` opens and closes nothing and `open` prints the command to type |
 | `tiler_space` | `""` | space that Tatami Grid tiles after each window command; not used where `tatami` is not installed |
+| `launch_settings` | `{}` | Claude Code settings file by session name, for example `{"^review ": "launch/review.json"}`; the first expression found in the name counts |
+| `worker_env` | `{}` | more environment variables for a worker, besides its marker |
+| `related_command` | `[]` | command that prints the work related to the references it gets (`shop#40`, `AC-12`); runs in the project folder. What it could not read it says in that same output |
+| `park_check` | `[]` | command that tells whether the owner has a pending step on the targets of a park, given as `pr <owner/repo>#<n>` and `ticket <KEY>-<n>`: exit 4 and its text refuse the park, 0 lets it, anything else is said and lets it |
+
+`open.sh` is called as `open.sh --env K=V... [--settings <file>] <folder> <name> <prompt>`, the others with the name of the session.
 
 In the fields that name a folder or a file, `~` is expanded and a relative path starts at the project folder.
 
