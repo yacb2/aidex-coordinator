@@ -215,11 +215,16 @@ class Said(Base):
 
     def test_an_update_does_not_hide_what_still_waits(self):
         for before, waits in [(["NEEDS-OWNER"], "NEEDS-OWNER"), (["PAGE-READY", "UPDATE"], "PAGE-READY"), (["NEEDS-OWNER", "FOUND"], "NEEDS-OWNER"),
-                              (["BLOCKED"], "BLOCKED"), (["NEEDS-OWNER", "POSTED"], None), (["DONE"], None), ([], None)]:
+                              (["BLOCKED"], "BLOCKED"), (["NEEDS-OWNER", "BLOCKED"], "NEEDS-OWNER"), (["NEEDS-OWNER", "POSTED"], None), (["DONE"], None), ([], None)]:
             with self.subTest(before=before):
                 self.session("AC-1", 10, *[sends(f"[AC-1] {e}: a go", "09:00") for e in before], sends("[AC-1] UPDATE: x", "09:30"))
                 s = self.one()
                 self.assertEqual((s["report"]["event"], s["before"] and s["before"]["event"]), ("UPDATE", waits))
+        for later, waits in [(["PAGE-READY"], True), (["BLOCKED", "NEEDS-TOOL"], True), (["POSTED"], False), (["DONE", "PAGE-READY"], False)]:
+            self.session("AC-1", 10, sends("[AC-1] NEEDS-OWNER: a go", "09:00"), *[sends(f"[AC-1] {e}: x", "09:30") for e in later])
+            self.assertEqual(bool(self.one()["before"]), waits, later)
+        self.session("AC-1", 10, sends("[AC-1] NEEDS-OWNER: a go", "09:00"), user("yes", "09:10"), sends("[AC-1] PAGE-READY: x", "09:30"))
+        self.assertIsNone(self.one()["before"], "answered")
         self.session("AC-1", 10, sends("[AC-1] NEEDS-OWNER: a go", "09:00"), sends("[AC-1] UPDATE: x", "09:30"))
         self.assertEqual(self.text()[1:3], ["  report 2h30m ago: UPDATE: x", "  before it, 3h00m ago: NEEDS-OWNER: a go"])
 

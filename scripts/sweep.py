@@ -94,7 +94,7 @@ def owner_text(rec):
 
 
 def transcript(path, general):
-    """The last text, the last report, the one that still waits when only UPDATEs came after it, and the owner's last message,
+    """The last text, the last report, `before` (what it does not settle: a NEEDS-OWNER, or whatever an UPDATE came after), and the owner's last message,
     from the end of the transcript. `partial`: no report in the part that was read, and there is more."""
     found = {}
     for tail in TAILS:
@@ -117,15 +117,20 @@ def transcript(path, general):
                         found.update(text=text, textAt=as_ms(rec.get("timestamp")))
                     report = None if reports_done else report_of(rec, general)
                     if report:
-                        reports_done = report["event"] != "UPDATE"
-                        if not found["report"]:
-                            found["report"] = report
-                        elif report["event"] in ASKS:
+                        event, last = report["event"], found["report"]
+                        if not last:
+                            found["report"] = last = report
+                        elif event == "NEEDS-OWNER" and not found["ownerAt"] or last["event"] == "UPDATE" and event in ASKS and not found["before"]:
                             found["before"] = report
+                        # These settle what came before them. Behind any other report a question to the owner may still wait.
+                        reports_done = event in ("NEEDS-OWNER", "POSTED", "DONE")
                 elif not found["ownerAt"] and (text := owner_text(rec)):
                     found.update(ownerText=text, ownerAt=as_ms(rec.get("timestamp")))
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
+            # Before the owner's last message no question is still open, once the last report and what it follows are known.
+            if found["ownerAt"] and found["report"] and (found["report"]["event"] != "UPDATE" or found["before"]):
+                reports_done = True
             if found["text"] and reports_done and found["ownerAt"]:
                 break
         if (found["text"] and reports_done) or size <= tail:
