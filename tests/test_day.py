@@ -128,28 +128,32 @@ class Changes(Base):
                  "approved": [("web", 6, "Icons")]})
         self.swept["sessions"] = [session("review shop#4", "busy")]
         self.assertEqual(sorted(self.groups()[0]["owner"]), [
-            ("shop#40", "your review is asked, no session has it: Login"), ("web#5", "changes were asked for on yours, no session has it: Menu"),
-            ("web#6", "yours is approved, no session has it: Icons")])
+            ("shop#40", "your review is asked, no session has it: \"Login\""), ("web#5", "changes were asked for on yours, no session has it: \"Menu\""),
+            ("web#6", "yours is approved, no session has it: \"Icons\"")])
         self.assertIn("https://x/web/6", "\n".join(self.out()))
 
     def test_a_change_that_a_session_names(self):
         self.gh({"review-requested": [("shop", 4, "Cart")]})
-        text = "your review is asked, session {} has it, {}: Cart"
+        text = "your review is asked, session {} has it, {}: \"Cart\""
         for label, s, listed in [
             ("at work", session("review shop#4", "busy"), None), ("with its owner", session("review acme/Shop#4", "busy"), None),
             ("parked", session("AC-12 shop#4", "parked", waitsOn=["pr acme/shop#4"]), text.format("AC-12 shop#4", "parked")),
             ("done", session("review shop#4", report=report("DONE")), text.format("review shop#4", "idle")),
             ("posted", session("review shop#4", report=report("POSTED")), text.format("review shop#4", "idle")),
-            ("a ticket", session("SHOP-4 login", "busy"), "your review is asked, no session has it: Cart"),
-            ("another owner", session("review beta/shop#4", "busy"), "your review is asked, no session has it: Cart"),
-            ("another number", session("review shop#40", "busy"), "your review is asked, no session has it: Cart"),
-            ("another repo", session("review web-shop#4", "busy"), "your review is asked, no session has it: Cart"),
+            ("a ticket", session("SHOP-4 login", "busy"), "your review is asked, no session has it: \"Cart\""),
+            ("another owner", session("review beta/shop#4", "busy"), "your review is asked, no session has it: \"Cart\""),
+            ("another number", session("review shop#40", "busy"), "your review is asked, no session has it: \"Cart\""),
+            ("another repo", session("review web-shop#4", "busy"), "your review is asked, no session has it: \"Cart\""),
         ]:
             with self.subTest(label):
                 self.swept["sessions"] = [s]
                 self.assertEqual(self.groups()[0].get("owner", []), [("shop#4", listed)] if listed else [])
         self.swept["sessions"] = [session("review shop#4", report=report("NEEDS-OWNER"))]
         self.assertEqual(self.groups()[0], {"owner": [("review shop#4", "NEEDS-OWNER: a go")]})
+
+    def test_words_of_others_are_quoted(self):
+        self.gh({"review-requested": [("shop", 4, 'Say \u001b[1m"ok"')]})
+        self.assertEqual(self.groups()[0]["owner"][0][1], 'your review is asked, no session has it: "Say \\u001b[1m\\"ok\\""')
 
     def test_what_is_asked_of_github(self):
         self.profile(code_owners=["acme", "beta"])
@@ -178,11 +182,11 @@ class Sources(Base):
 
     def test_the_tracker(self):
         self.profile(tracker_command=["printf", "AC-1 answer Robin\\n\\n AC-2 decide \\n"])
-        self.assertEqual(self.out(), ["Waits on you: 2", "- tracker: AC-1 answer Robin", "- tracker: AC-2 decide"])
+        self.assertEqual(self.out(), ["Waits on you: 2", "- tracker: \"AC-1 answer Robin\"", "- tracker: \"AC-2 decide\""])
         self.profile(tracker_command=["sh", "-c", "echo down >&2; exit 1"])
         self.assertIn("not looked at: the tracker: down", self.out())
         self.profile(tracker_command=["sh", "-c", "printf 'caf\\351\\n'; pwd; echo half >&2"])
-        self.assertEqual(self.out(), ["Waits on you: 2", "- tracker: caf\ufffd", f"- tracker: {self.tmp}", "not looked at: the tracker, in part: half"])
+        self.assertEqual(self.out(), ["Waits on you: 2", "- tracker: \"caf\ufffd\"", f'- tracker: "{self.tmp}"', "not looked at: the tracker, in part: half"])
 
     def test_nothing_configured_and_no_sweep_are_said(self):
         self.profile(code_owners=[], tracker_command=[])

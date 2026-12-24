@@ -41,6 +41,11 @@ def output(command, cwd):
     return r.stdout, r.stderr.strip().split("\n")[-1][:200]
 
 
+def quoted(text):
+    """Words that others wrote, a title or a line of the tracker: in quotes, and with no control character."""
+    return json.dumps(text, ensure_ascii=False)
+
+
 def changes(kind, owners, cwd):
     out, why = output(["gh", "search", "prs", *CHANGES[kind], "--state=open", "--draft=false", *(f"--owner={o}" for o in owners),
                        "--json", "repository,number,title,url,updatedAt", "--limit", str(LIMIT)], cwd)
@@ -97,7 +102,7 @@ def change_rows(found, sessions, asking):
             if any(s["status"] == "busy" or s["name"] in asking for s in holders):
                 continue
             who = f"session {holders[0]['name']} has it, {holders[0]['status']}" if holders else "no session has it"
-            yield "owner", {"where": c["ref"], "at": c["at"], "url": c["url"], "text": f"{WHAT[kind]}, {who}: {c['title']}"}
+            yield "owner", {"where": c["ref"], "at": c["at"], "url": c["url"], "text": f"{WHAT[kind]}, {who}: {quoted(c['title'])}"}
 
 
 def build(p, project):
@@ -139,7 +144,7 @@ def build(p, project):
                     if s["partial"] or not s["text"] and not s["report"]]
     for rows in groups.values():
         rows.sort(key=lambda r: r["at"] or 0)
-    groups["owner"] += [{"where": "tracker", "at": None, "url": "", "text": line} for line in lines]
+    groups["owner"] += [{"where": "tracker", "at": None, "url": "", "text": quoted(line)} for line in lines]
     listed = {r["where"] for rows in groups.values() for r in rows}
     return {"groups": groups, "at_work": sorted(s["name"] for s in sessions if s["name"] not in listed), "unavailable": unavailable}
 
