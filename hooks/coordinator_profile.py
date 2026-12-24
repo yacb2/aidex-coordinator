@@ -19,6 +19,8 @@ DEFAULTS = {
     "relayed_go_projects": [],
     "bridge_client": "",
     "digest": [],
+    "ports": [],
+    "shared_stack": "",
 }
 
 
@@ -65,6 +67,8 @@ def load(path):
     own = list(names.values())
     if not all(re.fullmatch(r"[A-Z]+(-[A-Z]+)*", n) for n in [*names, *own]) or len(set(own)) < len(own):
         raise ProfileError(f"{path}: 'event_names' takes capitals joined by hyphens, each own name once")
+    if not all(re.fullmatch(r"[1-9][0-9]{0,4}", p) and int(p) <= 65535 for p in given.get("ports", [])):
+        raise ProfileError(f"{path}: 'ports' takes port numbers from 1 to 65535")
     return {**DEFAULTS, **given}
 
 

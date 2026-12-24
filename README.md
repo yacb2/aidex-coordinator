@@ -26,6 +26,12 @@ A report is one line at the start of a message: `[<session name>] <EVENT>: <text
 coordinator's messages and of its own wake. A report quoted inside another text adds nothing, and an event with no file is written to
 `unknown-events.log` in the plugin's data folder.
 
+## Skills
+
+| Skill | What it does |
+|---|---|
+| `turns` | who holds each shared port, compose project and simulator, and how a turn is granted |
+
 ## Profile
 
 One file per project: `<project>/.context/profiles/coordinator.json`. Every field is optional.
@@ -39,11 +45,15 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `language` | `""` | language of the messages to the owner |
 | `channel_words` | `{}` | what each channel is called with the owner |
 | `event_names` | `{}` | the project's own name for an event, for example `{"NEEDS-OWNER": "NEEDS-ROBIN"}` |
-| `project_roots` | `[]` | folders where the projects are |
+| `project_roots` | `[]` | folders where the projects are; `turns` shows what listens or runs under them, and matches a holder by folder |
 | `skills_off` | `[]` | skills of this plugin that this project does not use |
 | `relayed_go_projects` | `[]` | projects where an approval passed on by the coordinator counts as the owner's |
 | `bridge_client` | `""` | script that sends messages to another account |
 | `digest` | `[]` | command and arguments whose output the coordinator gets at the start; runs in the project folder |
+| `ports` | `[]` | shared ports `turns` always shows, for example `["3000"]` |
+| `shared_stack` | `""` | folder of the compose project that everyone shares; `turns` marks it as shared and it is never a turn |
+
+In `project_roots` and `shared_stack`, as `turns` reads them, `~` is expanded and a relative path starts at the project folder.
 
 The folder `coordinator/` beside that file holds the project's own texts, all optional: `core-extra.md` (coordinator),
 `worker-extra.md`, `session.md`, and `events/<kind>/<EVENT>.md`, added after the plugin's. In all of them, and in the plugin's texts, `{{coordinator}}`, `{{peer}}` and `{{owner}}` are replaced.
