@@ -30,6 +30,7 @@ coordinator's messages and of its own wake. A report quoted inside another text 
 
 | Skill | What it does |
 |---|---|
+| `day` | what waits on the owner, what waits on others, and where a to-do goes |
 | `open` | open a worker with a complete first prompt, its related work and the launch its name asks for |
 | `park` | leave a session that waits on others: what wakes it is recorded and its process ends; the watcher that wakes it is not here yet |
 | `sessions` | look at the sessions, reach one, show, detach or close it, parked ones too |
@@ -62,6 +63,9 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `worker_env` | `{}` | more environment variables for a worker, besides its marker |
 | `related_command` | `[]` | command that prints the work related to the references it gets (`shop#40`, `AC-12`); runs in the project folder. What it could not read it says in that same output |
 | `park_check` | `[]` | command that tells whether the owner has a pending step on the targets of a park, given as `pr <owner/repo>#<n>` and `ticket <KEY>-<n>`: exit 4 and its text refuse the park, 0 lets it, anything else is said and lets it |
+| `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails |
+| `code_owners` | `[]` | GitHub accounts and organizations whose open changes `day` looks at, with `gh` |
+| `tracker_command` | `[]` | command that prints one line for each thing of the tracker that waits on the owner |
 
 `open.sh` is called as `open.sh --env K=V... [--settings <file>] <folder> <name> <prompt>`, the others with the name of the session.
 

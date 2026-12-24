@@ -29,6 +29,9 @@ DEFAULTS = {
     "worker_env": {},
     "related_command": [],
     "park_check": [],
+    "day_command": [],
+    "code_owners": [],
+    "tracker_command": [],
 }
 
 
