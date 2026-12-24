@@ -21,6 +21,9 @@ DEFAULTS = {
     "digest": [],
     "ports": [],
     "shared_stack": "",
+    "test_lock": "",
+    "window_commands": "",
+    "tiler_space": "",
 }
 
 
@@ -72,12 +75,21 @@ def load(path):
     return {**DEFAULTS, **given}
 
 
+def folder(path, value):
+    """A path of the profile: `~` is expanded, and a relative one starts at the project folder."""
+    return os.path.realpath(os.path.join(path.parents[2], os.path.expanduser(value))) if value else ""
+
+
+def config():
+    """Claude Code's folder for this account."""
+    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+
+
 def session_name(payload):
     """`session_title` of the hook input, else the name that someone gave the nearest claude process, from the session
     registry. Claude Code makes up a name for a session that has none; that one does not count."""
     if payload.get("session_title"):
         return payload["session_title"]
-    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
     pid = os.getppid()
     while pid > 1:
         row = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True).stdout.split(None, 1)
@@ -85,7 +97,7 @@ def session_name(payload):
             return ""
         if os.path.basename(row[1].strip()) == "claude":
             try:
-                entry = json.loads((config / f"sessions/{pid}.json").read_text())
+                entry = json.loads((config() / f"sessions/{pid}.json").read_text())
                 return str(entry["name"]) if entry["nameSource"] == "user" else ""
             except (OSError, ValueError, KeyError, TypeError):
                 return ""

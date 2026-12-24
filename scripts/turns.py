@@ -26,11 +26,11 @@ CHANGE = re.compile(r"([\w.-]*\w)\s?#([0-9]+)")
 PULL = re.compile(r"([\w.-]*\w)\s+pr\s?#([0-9]+)")
 
 
-def run(argv):
+def run(argv, **env):
     """(ok, stdout). lsof also exits 1 when it finds nothing: only there, a failure without a message is an answer."""
     try:
         p = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", timeout=30,
-                           env={**os.environ, "LC_ALL": "C"})
+                           env={**os.environ, "LC_ALL": "C", **env})
     except (OSError, subprocess.SubprocessError):
         return False, ""
     return p.returncode == 0 or (argv[0] == "lsof" and not p.stderr.strip()), p.stdout
@@ -328,12 +328,8 @@ def settings():
     if not prof.exists(path):
         raise prof.ProfileError(f"nothing to look at, no profile at {path}")
     p = prof.load(path)
-
-    def folder(value):
-        return real(os.path.join(path.parents[2], os.path.expanduser(value))) if value else ""
-
-    cfg = {"ports": {int(n) for n in p["ports"]}, "roots": [folder(r) for r in p["project_roots"] if r],
-           "shared": folder(p["shared_stack"])}
+    cfg = {"ports": {int(n) for n in p["ports"]}, "roots": [prof.folder(path, r) for r in p["project_roots"] if r],
+           "shared": prof.folder(path, p["shared_stack"])}
     if not cfg["ports"] and not cfg["roots"]:
         raise prof.ProfileError(f"nothing to look at, {path} names no 'ports' and no 'project_roots'")
     return cfg

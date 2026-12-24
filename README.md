@@ -30,6 +30,7 @@ coordinator's messages and of its own wake. A report quoted inside another text 
 
 | Skill | What it does |
 |---|---|
+| `sessions` | look at the sessions, reach one, show, detach or close it, parked ones too |
 | `turns` | who holds each shared port, compose project and simulator, and how a turn is granted |
 
 ## Profile
@@ -45,15 +46,18 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `language` | `""` | language of the messages to the owner |
 | `channel_words` | `{}` | what each channel is called with the owner |
 | `event_names` | `{}` | the project's own name for an event, for example `{"NEEDS-OWNER": "NEEDS-ROBIN"}` |
-| `project_roots` | `[]` | folders where the projects are; `turns` shows what listens or runs under them, and matches a holder by folder |
+| `project_roots` | `[]` | folders where the projects are; `turns` shows what listens or runs under them, and `sessions` the sessions in them (without it, those of the project folder) |
 | `skills_off` | `[]` | skills of this plugin that this project does not use |
 | `relayed_go_projects` | `[]` | projects where an approval passed on by the coordinator counts as the owner's |
 | `bridge_client` | `""` | script that sends messages to another account |
 | `digest` | `[]` | command and arguments whose output the coordinator gets at the start; runs in the project folder |
 | `ports` | `[]` | shared ports `turns` always shows, for example `["3000"]` |
 | `shared_stack` | `""` | folder of the compose project that everyone shares, the one its compose file runs in; `turns` marks it as shared and it is never a turn |
+| `test_lock` | `""` | file that the end-to-end tests keep locked while they run; `sessions` says who has it, from the first line of `<file>.holder` |
+| `window_commands` | `""` | folder with `open.sh`, `attach.sh`, `detach.sh` and `close.sh`, which move sessions between terminal windows; without it `sessions` works but opens and closes nothing |
+| `tiler_space` | `""` | space that Tatami Grid tiles after each window command; not used where `tatami` is not installed |
 
-In `project_roots` and `shared_stack`, as `turns` reads them, `~` is expanded and a relative path starts at the project folder.
+In the fields that name a folder or a file, `~` is expanded and a relative path starts at the project folder.
 
 The folder `coordinator/` beside that file holds the project's own texts, all optional: `core-extra.md` (coordinator),
 `worker-extra.md`, `session.md`, and `events/<kind>/<EVENT>.md`, added after the plugin's. In all of them, and in the plugin's texts, `{{coordinator}}`, `{{peer}}` and `{{owner}}` are replaced.

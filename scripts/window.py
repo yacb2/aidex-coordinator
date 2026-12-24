@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""window.py open|attach|detach|close [--keep] [arguments of that command]: runs the profile's window command and, where the
+tiler is installed, tiles the windows after it. close refuses a session that still holds a port, a container or a simulator
+(--keep: it stays up on purpose), and close and detach refuse one that is not idle, before the command looks at anything.
+"""
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent / "hooks"), str(HERE)]
+import coordinator_profile as prof  # noqa: E402
+
+VERBS = ("open", "attach", "detach", "close")
+WAIT = 5  # seconds: the tiler sees a new or closed window a moment after the command returns
+
+
+def look(script, *args):
+    """The JSON that a script of this plugin prints, or None."""
+    try:
+        r = subprocess.run([sys.executable, "-I", str(HERE / script), "--json", *args], capture_output=True, text=True, timeout=120)
+        return json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def names(holder, name):
+    """Whether the holder text of turns.py names this very session: 'AC-1' is neither 'AC-1 form' nor 'AC-1 (2)'."""
+    return bool(re.search(rf"(?:^|, |: | / |held by ){re.escape(name)}(?:$|[,;)]| / | \(by folder)", holder))
+
+
+def why_not(verb, name, keep):
+    """Why the session cannot be closed or detached now, or ''."""
+    sweep = look("sweep.py", name)
+    if sweep is None:
+        return "the sweep failed, so its status is unknown"
+    found = sweep["sessions"]
+    if len(found) != 1:
+        return f"{len(found)} sessions have exactly that name"
+    status = found[0]["status"]
+    if status == "parked":
+        return "it is parked: it has no process and no window"
+    if status not in (("idle", "shell") if verb == "detach" else ("idle",)):
+        return f"its status is {status}, not idle" + (": a command of it runs in the background" if status == "shell" else "")
+    return "" if keep or verb == "detach" else held_by(name, found[0]["cwd"])
+
+
+def held_by(name, cwd):
+    """What stops a close because the session holds it, or ''. What nobody could be told to hold is only said: a session often
+    works in a folder that has the servers of others below it."""
+    def say(text):
+        print(f"window: {text}", file=sys.stderr)
+
+    p = prof.load(prof.path_of({}))
+    if not p["ports"] and not any(p["project_roots"]):
+        say("not looked at for what it holds: the profile names no ports or project_roots")
+        return ""
+    turns = look("turns.py")
+    if turns is None or {"claude agents", "ps"} & set(turns["unavailable"]):
+        return "what it holds is unknown, the look at the turns failed. Try again, or pass --keep"
+    if turns["unavailable"]:
+        say(f"not looked at for what it holds: {', '.join(turns['unavailable'])}")
+    held = [r["resource"] for r in turns["rows"] if names(r["holder"], name)]
+    if held:
+        return f"it holds {'; '.join(held)}. Have it stop them first, or pass --keep if they must stay up"
+    folder = os.path.realpath(cwd)
+    maybe = [r["resource"] for r in turns["rows"] if r["orphan"] or r["holder"].startswith("unknown")
+             if not r["cwd"] or os.path.join(os.path.realpath(r["cwd"]), "").startswith(os.path.join(folder, ""))]
+    if maybe:
+        say(f"holder unknown, maybe its own: {'; '.join(maybe)}")
+    return ""
+
+
+def windows(space):
+    r = subprocess.run(["tatami", "windows"], capture_output=True, text=True)
+    rows = [line.split("\t") for line in r.stdout.splitlines()]
+    return {f[2] for f in rows if len(f) > 5 and f[5] == space}
+
+
+def main(args):
+    verb = args[0] if args else ""
+    if verb not in VERBS:
+        print("usage: window.py open|attach|detach|close [--keep] [arguments of that command]", file=sys.stderr)
+        return 2
+    keep, rest = "--keep" in args, [a for a in args[1:] if a != "--keep"]
+    path = prof.path_of({})
+    try:
+        p = prof.load(path)
+    except prof.ProfileError as e:
+        print(f"window: {e}", file=sys.stderr)
+        return 1
+    if not p["window_commands"]:
+        print("window: the profile names no 'window_commands': ask the owner to do it by hand", file=sys.stderr)
+        return 1
+    command = os.path.join(prof.folder(path, p["window_commands"]), verb + ".sh")
+    if verb in ("close", "detach"):
+        if not rest:
+            print(f"window: {verb} takes the name of a session", file=sys.stderr)
+            return 2
+        reason = why_not(verb, rest[-1], keep)
+        if reason:
+            print(f"refused: '{rest[-1]}': {reason}", file=sys.stderr)
+            return 1
+    space = p["tiler_space"] if shutil.which("tatami") else ""
+    if not space:
+        return subprocess.run(["sh", command, *rest]).returncode
+    before = windows(space)
+    if verb in ("open", "attach"):  # the new window does not take the keyboard from the owner
+        subprocess.run(["tatami", "hold", "8"], capture_output=True)
+    code = subprocess.run(["sh", command, *rest]).returncode
+    end, after = time.monotonic() + WAIT, windows(space)
+    while code == 0 and after == before and time.monotonic() < end:
+        time.sleep(0.25)
+        after = windows(space)
+    if subprocess.run(["tatami", "tile", space, *sorted(after - before)]).returncode:
+        print("window: the tiler failed; the window command itself was not affected", file=sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
