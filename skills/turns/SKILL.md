@@ -19,7 +19,12 @@ Run it from the project folder, before every grant, refusal or answer about who 
 `--json` gives the same as data. It only reads. One row per listener (the profile's ports and project roots), compose project
 and booted simulator, with its holder: a session, a session matched "(by folder)", the shared stack, or ORPHAN first.
 
-- A line `unavailable: ...` names what could not be read. That is unknown, not free: check it another way or say so.
+- A line `unavailable: ...` names what could not be read, and a holder `unknown (...)` says why. That is not free: check it
+  another way or say so.
+- A line `not shown: ...` counts the compose projects outside the profile's folders: they may use what is asked for.
+- A port that a container publishes shows the holder of its compose project, and the container as its command.
+- Only the sessions of this account are listed. A session of another account shows as `unlisted claude pid ... (alive)`, or as
+  ORPHAN when only a folder links it.
 - An agent browser has no row of its own. Who holds it comes from the reports and the sessions.
 - "(by folder)" and ORPHAN are leads. Sweep the sessions that may be using the thing: a last text that names it counts as a use.
 - ORPHAN does not allow a stop. Nothing is stopped that you did not start, without the owner's go.
@@ -50,5 +55,5 @@ the builder and its ports.
 
 ## Where the record is
 
-No file stores who holds what. Derive it from the messages of this conversation, the list of sessions and the script, and say
-the holder in your reply.
+No file stores who holds what: the grant or release that you state in this conversation is the record. Derive the holder from its
+messages, the list of sessions and the script, and say it in your reply.

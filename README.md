@@ -51,7 +51,7 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `bridge_client` | `""` | script that sends messages to another account |
 | `digest` | `[]` | command and arguments whose output the coordinator gets at the start; runs in the project folder |
 | `ports` | `[]` | shared ports `turns` always shows, for example `["3000"]` |
-| `shared_stack` | `""` | folder of the compose project that everyone shares; `turns` marks it as shared and it is never a turn |
+| `shared_stack` | `""` | folder of the compose project that everyone shares, the one its compose file runs in; `turns` marks it as shared and it is never a turn |
 
 In `project_roots` and `shared_stack`, as `turns` reads them, `~` is expanded and a relative path starts at the project folder.
 
