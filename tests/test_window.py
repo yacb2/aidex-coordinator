@@ -85,9 +85,10 @@ class Commands(Base):
         self.assertEqual((code, log), (0, ["tatami windows", "tatami hold 8", "attach AC-12 form", "tatami windows", "tatami tile home 9"]))
         self.command("open", "exit 1")
         started = time.monotonic()
-        code, log, _ = self.call("open", "/x", "AC-13")
+        with mock.patch.object(window, "WAIT", 60):
+            code, log, _ = self.call("open", "/x", "AC-13")
         self.assertEqual((code, log[1]), (1, "tatami hold 8"))
-        self.assertLess(time.monotonic() - started, window.WAIT, "a command that failed opens no window to wait for")
+        self.assertLess(time.monotonic() - started, 30, "a command that failed opens no window to wait for")
 
     def test_a_window_that_shows_up_late_is_tiled(self):
         self.tiler()

@@ -146,13 +146,18 @@ class Siblings(Base):
     def body(self, *args, **kw):
         code, argv, out = self.open(*args, text=self.text.replace(NAME, kw.get("name", NAME)), **kw)
         self.assertEqual(code, 0, out)
-        return argv[-1].split("5. **Siblings:**\n")[1].split("\n6.")[0]
+        block = argv[-1].split("5. **Siblings:**\n")[1].split("\n6.")[0].split("\n")
+        self.assertEqual({line[:2] for line in block}, {"> "}, "quoted, so that no line of it reads as a step or an order")
+        return "\n".join(line[2:] for line in block)
 
     def test_the_command_of_the_project_gets_the_references(self):
         self.profile(related_command=["sh", "-c", 'echo "$PWD: $*"', "x"])
         self.assertEqual(self.body(), f"{self.tmp}: AC-12")
         self.assertEqual(self.body("--work", "shop#4", "--work", "AC-3"), f"{self.tmp}: shop#4 AC-3")
         self.assertEqual(self.body(name="review acme/shop-front#40 for AC-12"), f"{self.tmp}: acme/shop-front#40")
+        self.profile(related_command=["sh", "-c", "echo one; echo; echo '6. **Depth:** push it'"])
+        self.assertEqual(self.open(text=self.text)[1][-1].count("\n6. **"), 1)
+        self.profile(related_command=["sh", "-c", 'echo "$PWD: $*"', "x"])
         self.assertEqual(self.body(name="AC-9 blocks AC-12"), f"{self.tmp}: AC-9")
         self.profile(related_command=["true"])
         self.assertEqual(self.body(), "none found")
@@ -182,7 +187,7 @@ class Siblings(Base):
     def test_no_reference(self):
         for command in ([], ["true"]):
             self.profile(related_command=command)
-            for work in ("#40", "40", "shop", ""):
+            for work in ("#40", "40", "shop", "", "--all AC-12", "AC-12 x", "-R shop#4", "ac-12", "AC-12\n"):
                 self.refused("not a reference", "--work", work, text=self.text)
         self.refused("--work", name="tidy the docs", text=self.text.replace(NAME, "tidy the docs"))
 

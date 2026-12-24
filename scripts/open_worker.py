@@ -28,6 +28,7 @@ TEMPLATE = HERE.parent / "skills/open/worker-prompt.md"
 # The bold label is what tells a step from an item of a numbered list inside one.
 STEP = re.compile(r"(?:#{1,6}\s+)?(\d+)\.\s+(?=\*\*)")
 LABEL = re.compile(r"\*\*[^*\n]*:\*\*|\*\*[^*\n]+\*\*:")
+REFERENCE = re.compile(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+", re.A)
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
 
@@ -72,7 +73,7 @@ def check_prompt(name, text):
 
 
 def siblings(p, project, name, works, sessions):
-    wrong = [w for w in works if not turns.refs(w)[0]]
+    wrong = [w for w in [*works, *references(name)] if not REFERENCE.fullmatch(w)]
     if wrong:
         raise Refused(f"{', '.join(map(repr, wrong))} is not a reference: --work takes shop#40 or AC-12")
     if not works and not references(name):
@@ -95,7 +96,7 @@ def siblings(p, project, name, works, sessions):
 
 def references(name):
     """The changes and tickets that a name carries, as a person writes them."""
-    changes = re.findall(r"[\w./-]*\w#[0-9]+", name)
+    changes = re.findall(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+", name)
     return changes or re.findall(r"\b[A-Z][A-Z0-9]*-[0-9]+\b", name)[:1]
 
 
@@ -122,7 +123,8 @@ def plan(args):
     if same["unreadable"]:
         raise Refused(f"the name of the live session with pid {same['unreadable'][0]} cannot be read now, so it may be this one: try again")
     if PLACEHOLDER in text:
-        text = text.replace(PLACEHOLDER, siblings(p, project, args.name, args.work or [], found["sessions"]))
+        lines = siblings(p, project, args.name, args.work or [], found["sessions"]).split("\n")
+        text = text.replace(PLACEHOLDER, "\n".join("> " + line for line in lines))  # titles that others wrote: quoted, never a step
     text = text.replace("\t", "    ")
     if CONTROL.search(text):  # a window command may type the prompt in a terminal, where a control character is a key
         raise Refused(f"the prompt has a control character: {CONTROL.search(text)[0]!r}")
