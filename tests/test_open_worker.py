@@ -162,7 +162,7 @@ class Siblings(Base):
         self.refused("exited 3: tracker down", text=self.text)
         self.profile(related_command=["sh", "-c", "echo no access; exit 1"])
         self.refused("exited 1: no access", text=self.text)
-        self.profile(related_command=["printf", "a\\033b"])
+        self.profile(related_command=["sh", "-c", "echo aXb | tr X '\\033'"])
         self.refused("control character", text=self.text)
         with mock.patch.object(ow.subprocess, "run", side_effect=subprocess.TimeoutExpired("x", 1)):
             self.refused("related_command failed", text=self.text)
