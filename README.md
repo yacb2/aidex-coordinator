@@ -26,13 +26,46 @@ A report is one line at the start of a message: `[<session name>] <EVENT>: <text
 coordinator's messages and of its own wake. A report quoted inside another text adds nothing, and an event with no file is written to
 `unknown-events.log` in the plugin's data folder.
 
+## The pane and the automatic report
+
+A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; in any other session it does nothing.
+
+- **Coordinator:** a pane "Waiting on you" beside the chat lists what waits on the owner, oldest first, then what is **Blocked** (the
+  coordinator's to clear, not counted in the title), then how many work, wait on others, are parked or are idle. What could not be read is
+  named. A row opens its session's window or its web link; a parked one says how to wake it. `/waiting [refresh]` closes, opens or reads it
+  again; the coordinator corrects a row with `set_rows`, and with a `todo_command` it has `add_todo` and `close_todo`.
+  Each thing that waits stays until its own event settles it: a question by `POSTED`, `DONE`, the owner writing there or `set_rows`; a block also by
+  `UPDATE`; the coordinator's own line only by `set_rows`.
+- **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
+  answer>`. A successor started from a handoff brief sends `RESUMED` at the end of its first turn if it sent none, and a report addressed to a
+  coordinator that handed off goes to the current one.
+
+The coordinator is the session with the coordinator name whose folder is the project or under `project_roots`; one elsewhere counts only when
+all of that name share one folder.
+
+## The watcher
+
+`scripts/watch.py` wakes parked sessions; launchd keeps it up (macOS) and `abduco` holds each woken session. From a checkout of the plugin, in the
+project's folder:
+
+    python3 <plugin>/scripts/job.py install     # also: status, uninstall
+
+There is one job for each Claude Code account and records folder. Its log is `watch.log` in that folder. A session that ends before its first answer stays
+parked, shows its error in the sweep and is tried again at growing intervals, at most hourly. To see a parked session now:
+`python3 <plugin>/scripts/watch.py wake "<exact name>"`.
+
+Neither the job nor a woken session loads your shell. A variable that `gh`, your `ticket_command` or the session needs (for example
+`GH_CONFIG_DIR`) goes in `worker_env`, so the record carries it. A folder with the `watch.log` or `.watch.lock` of another watcher is refused: give
+this one its own with `parked_folder`. A `bridge_client` is called as `address <name>` and `read <address>`; `read`
+prints `{"messages": [...]}` and marks nothing read.
+
 ## Skills
 
 | Skill | What it does |
 |---|---|
 | `day` | what waits on the owner, what waits on others, and where a to-do goes |
 | `open` | open a worker with a complete first prompt, its related work and the launch its name asks for |
-| `park` | leave a session that waits on others: what wakes it is recorded and its process ends; the watcher that wakes it is not here yet |
+| `park` | leave a session that waits on others: what wakes it is recorded, its process ends, and the watcher resumes it when that moves |
 | `sessions` | look at the sessions, reach one, show, detach or close it, parked ones too |
 | `turns` | who holds each shared port, compose project and simulator, and how a turn is granted |
 
@@ -57,17 +90,17 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `ports` | `[]` | shared ports `turns` always shows, for example `["3000"]` |
 | `shared_stack` | `""` | folder of the compose project that everyone shares, the one its compose file runs in; `turns` marks it as shared and it is never a turn |
 | `test_lock` | `""` | file that the end-to-end tests keep locked while they run; `sessions` says who has it, from the first line of `<file>.holder` |
-| `window_commands` | `""` | folder with `open.sh`, `attach.sh`, `detach.sh` and `close.sh`, which move sessions between terminal windows; without it `sessions` opens and closes nothing and `open` prints the command to type |
+| `window_commands` | `""` | folder with `open.sh`, `attach.sh`, `detach.sh` and `close.sh`, which move sessions between terminal windows; without it `sessions` opens and closes nothing and `open` prints the command to type. An optional `tags.sh` there gets one JSON object, `{"<session>": "YOU" \| "WORK" \| "WAIT" \| ""}`, to mark the tabs |
 | `tiler_space` | `""` | space that Tatami Grid tiles after each window command; not used where `tatami` is not installed |
 | `launch_settings` | `{}` | Claude Code settings file by session name, for example `{"^review ": "launch/review.json"}`; the first expression found in the name counts |
-| `worker_env` | `{}` | more environment variables for a worker, besides its marker; a `~` at the start of a value is expanded |
+| `worker_env` | `{}` | more environment variables for a worker, besides its marker; a `~` at the start of a value is expanded. A parked session wakes with them, and with nothing else of your shell: `ANTHROPIC_MODEL` here sets the model it wakes on, else it keeps the last one of its conversation |
 | `related_command` | `[]` | command that prints the work related to the references it gets (`shop#40`, `AC-12`); runs in the project folder. What it could not read it says in that same output, at its end: of more than 20 lines the prompt gets the first 15, the last 5 and how to see the rest |
 | `park_check` | `[]` | command that tells whether the owner has a pending step on the targets of a park, given as `pr <owner/repo>#<n>` and `ticket <KEY>-<n>`: exit 4 and its text refuse the park, 0 lets it, anything else is said and lets it |
-| `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails |
+| `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails. The pane draws JSON with `at` and `classes` (`[{id, label, rows: [{text, session, url, since, minutes, note}]}]`) in its order; plain text is shown as it is |
 | `code_owners` | `[]` | GitHub accounts and organizations whose open changes `day` looks at, with `gh` |
 | `tracker_command` | `[]` | command that prints one line for each thing of the tracker that waits on the owner |
 | `ticket_command` | `[]` | command that reads tickets for the watcher, called with `<KEY>-<n>... since <UTC time>Z`; prints one line per event, tab separated: kind (`state`, `issue_comment`), key, author, text, ticket, UTC time. It leaves out what the running account or a bot wrote, and always prints the `state` line. Exit 0 when it read everything, else 1. Without it, a session cannot park on a ticket |
-| `parked_folder` | `""` | folder of the records of parked sessions; without it, `tmp/parked` in Claude Code's folder, one for the account |
+| `parked_folder` | `""` | folder of the records of parked sessions, an absolute path or one that starts with `~`; without it, `tmp/coordinator-parked` in Claude Code's folder, one for the account |
 | `claude_command` | `["claude"]` | what starts Claude Code when a parked session wakes |
 | `todo_command` | `[]` | command that keeps the owner's to-dos, called with `add <JSON>`, `close <JSON>` or `check`; prints JSON, `{"error": "..."}` when it fails. Without it the pane has no to-do tools |
 
@@ -83,7 +116,7 @@ A profile can name a command that runs at session start: enable the plugin only 
 
 ## Tests
 
-`bash tests/run-all.sh`. A commit is checked for private terms by `.githooks/` (`git config core.hooksPath .githooks`); the list
+`bash tests/run-all.sh`. `tests/test-mod.sh` runs `claude plugin validate` and `claude plugin test`, and skips where `claude` has neither. A commit is checked for private terms by `.githooks/` (`git config core.hooksPath .githooks`); the list
 of terms is not in this repo, so a clone without one skips that test.
 
 ## License

@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
         self.tmp = pathlib.Path(os.path.realpath(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, self.tmp)
         self.project, self.config = self.tmp / "acme", self.tmp / "config"
-        for d in (self.project / ".context/profiles", self.config / "sessions", self.config / "tmp/parked"):
+        for d in (self.project / ".context/profiles", self.config / "sessions", self.config / "tmp/coordinator-parked"):
             d.mkdir(parents=True)
         env = mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.project), "CLAUDE_CONFIG_DIR": str(self.config)})
         env.start()
@@ -72,7 +72,7 @@ class Base(unittest.TestCase):
         self.transcript(f"s{pid}", cwd, records)
 
     def park(self, name, sid, *records, **more):
-        (self.config / f"tmp/parked/{sid}.json").write_text(json.dumps(
+        (self.config / f"tmp/coordinator-parked/{sid}.json").write_text(json.dumps(
             {"name": name, "sessionId": sid, "cwd": str(self.project), "parkedAt": "2026-12-24T10:00:00Z", **more}))
         self.transcript(sid, self.project, records)
 
@@ -144,7 +144,7 @@ class Listed(Base):
         self.session("AC-1", 10, says("fine"))
         (self.config / "sessions/11.json").write_text("{")
         (self.config / "sessions/12.json").write_text("[]")
-        (self.config / "tmp/parked/x.json").write_text("nope")
+        (self.config / "tmp/coordinator-parked/x.json").write_text("nope")
         self.assertEqual(self.names(), ["AC-1"])
 
     def test_no_transcript(self):
@@ -228,6 +228,20 @@ class Said(Base):
         self.session("AC-1", 10, sends("[AC-1] NEEDS-OWNER: a go", "09:00"), sends("[AC-1] UPDATE: x", "09:30"))
         self.assertEqual(self.text()[1:3], ["  report 2h30m ago: UPDATE: x", "  before it, 3h00m ago: NEEDS-OWNER: a go"])
 
+    def test_the_questions_nothing_settled(self):
+        table = [(["PAGE-READY", "BLOCKED", "UPDATE"], ["PAGE-READY"]), (["NEEDS-OWNER", "PAGE-READY"], ["NEEDS-OWNER", "PAGE-READY"]),
+                 (["PAGE-READY", "NEEDS-OWNER"], ["NEEDS-OWNER", "PAGE-READY"]),
+                 (["NEEDS-OWNER", "BLOCKED", "UPDATE", "FOUND"], ["NEEDS-OWNER"]), (["NEEDS-OWNER", "POSTED"], []),
+                 (["PAGE-READY", "DONE", "BLOCKED"], []), (["POSTED", "NEEDS-OWNER"], ["NEEDS-OWNER"]), (["BLOCKED"], [])]
+        for events, waits in table:
+            with self.subTest(events=events):
+                self.session("AC-1", 10, *[sends(f"[AC-1] {e}: a go", "09:00") for e in events])
+                self.assertEqual(sorted(self.one()["questions"]), waits)
+        self.session("AC-1", 10, sends("[AC-1] NEEDS-OWNER: first", "09:00"), sends("[AC-1] NEEDS-OWNER: second", "09:10"))
+        self.assertEqual(self.one()["questions"]["NEEDS-OWNER"]["body"], "second")
+        self.session("AC-1", 10, sends("[AC-1] PAGE-READY: a page", "09:00"), user("go", "09:10"), sends("[AC-1] UPDATE: x", "09:30"))
+        self.assertEqual(self.one()["questions"], {}, "answered")
+
     def test_no_report(self):
         self.assertIsNone(self.report(says("[AC-1] DONE: only said")))
 
@@ -281,6 +295,21 @@ class Parked(Base):
             "  error: tracker down", "  report 3h00m ago: POSTED: x"])
         self.assertEqual(self.data()["detached"], [])
 
+    def test_a_claim_is_listed_as_waking_with_its_error(self):
+        self.park("AC-2 wait", "w1", error="wake failed: nope")
+        folder = self.config / "tmp/coordinator-parked"
+        (folder / "w1.json").rename(folder / "w1.waking")
+        out = "\n".join(self.text())
+        self.assertIn("AC-2 wait | waking |", out)
+        self.assertIn("error: wake failed: nope", out)
+        self.assertNotIn("no window", out)
+        self.park("AC-2 wait", "w1")
+        self.assertNotIn("waking", "\n".join(self.text()))
+
+    def test_a_record_of_another_shape_is_listed_with_its_error(self):
+        self.park("AC-3 odd", "o1", targets=5, until="x", files=None, error="cannot be served")
+        self.assertIn("  error: cannot be served", self.text())
+
     def test_a_record_of_a_session_that_is_back_is_not_listed_twice(self):
         self.session("AC-2 wait", 10)
         self.park("AC-2 wait", "s10")
@@ -325,9 +354,9 @@ class Changed(Base):
 
     def test_the_records_have_the_folder_of_the_profile(self):
         self.park("a", "s1")
-        self.profile(parked_folder="lab")
+        self.profile(parked_folder=str(self.project / "lab"))
         self.assertEqual(self.data()["sessions"], [])
-        (self.config / "tmp/parked").rename(self.project / "lab")
+        (self.config / "tmp/coordinator-parked").rename(self.project / "lab")
         self.assertEqual([s["name"] for s in self.data()["sessions"]], ["a"])
 
     def test_a_parked_session_of_another_folder_is_not_gone(self):

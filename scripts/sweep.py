@@ -2,7 +2,7 @@
 """sweep.py [--json] [--changed] [<name>...]: the sessions under the profile's project roots, live and parked, the coordinator
 aside: status, age, where each one shows, its last report and the head of its last text. A name is looked for in any folder.
 --changed gives only what changed, is new or is gone since the last --changed; it keeps that in one file in Claude Code's tmp.
-Otherwise read-only: the session registry, park records, transcript tails, ps.
+Otherwise read-only: the session registry, park records, transcript tails, ps. A record that the watcher claimed is `waking`.
 """
 import datetime
 import fcntl
@@ -24,6 +24,7 @@ import turns  # noqa: E402
 TAILS = (2 * 1024 * 1024, 16 * 1024 * 1024)
 SHOWN = 300  # characters of a text in the list; --json has it whole
 ASKS = ("NEEDS-OWNER", "PAGE-READY", "BLOCKED")
+QUESTIONS = ASKS[:2]  # to the owner
 STATES = (*ASKS, "NEEDS-TOOL", "POSTED", "UPDATE", "DONE")  # the reports that say how a session is
 REPORT = re.compile(r"\[[^\]\n]+\] ([A-Z]+(?:-[A-Z]+)*):[ \t]*(.*)")
 PROGRAM = re.compile(r"\[(?!Image|Pasted)[^\]\n]+\] ")  # a watcher or a coordinator that writes on the command line: "[name] ..."
@@ -94,12 +95,14 @@ def owner_text(rec):
 
 
 def transcript(path, general):
-    """The last text, the last report, `before` (what it does not settle: a NEEDS-OWNER, or whatever an UPDATE came after), and the owner's last message,
-    from the end of the transcript. `partial`: no report in the part that was read, and there is more."""
+    """The last text, the last report, `before` (what it does not settle: a NEEDS-OWNER, or whatever an UPDATE came after), `questions`
+    (by event, the newest of each question to the owner that no POSTED, DONE or message of his came after) and the owner's last
+    message, from the end of the transcript. `partial`: no report in the part that was read, and there is more."""
     found = {}
     for tail in TAILS:
-        found = {"text": None, "textAt": None, "report": None, "before": None, "ownerText": None, "ownerAt": None, "partial": False}
-        reports_done = False
+        found = {"text": None, "textAt": None, "report": None, "before": None, "questions": {}, "ownerText": None, "ownerAt": None,
+                 "partial": False}
+        reports_done = questions_done = False
         try:
             with open(path, "rb") as f:
                 size = os.path.getsize(path)
@@ -115,8 +118,12 @@ def transcript(path, general):
                 if rec.get("type") == "assistant":
                     if not found["text"] and (text := assistant_text(rec)):
                         found.update(text=text, textAt=as_ms(rec.get("timestamp")))
-                    report = None if reports_done else report_of(rec, general)
-                    if report:
+                    report = None if reports_done and questions_done else report_of(rec, general)
+                    if report and not (questions_done or found["ownerAt"]):
+                        if report["event"] in QUESTIONS:
+                            found["questions"].setdefault(report["event"], report)
+                        questions_done = report["event"] in ("POSTED", "DONE")
+                    if report and not reports_done:
                         event, last = report["event"], found["report"]
                         if not last:
                             found["report"] = last = report
@@ -166,8 +173,11 @@ def window_of(pid, procs):
 
 def waits_on(r):
     """What a park record waits on: a message always wakes it too."""
-    named = [" ".join(map(str, t)) if isinstance(t, list) else str(t) for t in r.get("targets") or []]
-    return [*named, *(f"until {u}" for u in r.get("until") or []), *(f"file {f}" for f in r.get("files") or []), "a message"]
+    def each(key):
+        return r[key] if isinstance(r.get(key), list) else []
+
+    named = [" ".join(map(str, t)) if isinstance(t, list) else str(t) for t in each("targets")]
+    return [*named, *(f"until {u}" for u in each("until")), *(f"file {f}" for f in each("files")), "a message"]
 
 
 def collect(cfg, names, procs):
@@ -191,11 +201,12 @@ def collect(cfg, names, procs):
             live.add(s.get("sessionId"))
             add(s, status=s.get("status") or "?", waitingFor=s.get("waitingFor"), updatedAt=s.get("updatedAt"),
                 window=window_of(s["pid"], procs))
-    for f in sorted(cfg["parked"].glob("*.json")):
-        r = record(f)
-        if r and r.get("sessionId") not in live:
-            parked.add(r.get("sessionId"))
-            add(r, status="parked", waitsOn=waits_on(r), error=r.get("error"), updatedAt=as_ms(r.get("parkedAt")), window="none")
+    for pattern, status in (("*.json", "parked"), ("*.waking", "waking")):  # a newer park hides the claim of an older one
+        for f in sorted(cfg["parked"].glob(pattern)):
+            r = record(f)
+            if r and r.get("sessionId") not in live | parked:
+                parked.add(r.get("sessionId"))
+                add(r, status=status, waitsOn=waits_on(r), error=r.get("error"), updatedAt=as_ms(r.get("parkedAt")), window="none")
     return sorted(sessions, key=lambda s: s["name"]), live | parked, unreadable
 
 
@@ -238,7 +249,7 @@ def changes(cfg, names, sessions, known, unreadable):
 
 
 def line(s, now, own):
-    where = f"waits on {', '.join(s['waitsOn'])}" if s["status"] == "parked" else {"none": "no window"}.get(s["window"], s["window"])
+    where = f"waits on {', '.join(s['waitsOn'])}" if s["status"] in ("parked", "waking") else {"none": "no window"}.get(s["window"], s["window"])
     head = [s["name"], s["status"] + (f" ({s['waitingFor']})" if s.get("waitingFor") else ""), ago(s["updatedAt"], now), where]
     lines = [" | ".join(head)]
     if s.get("error"):
@@ -286,7 +297,7 @@ def main(args, run=run_utc, now=None):
     seen = [s["name"] for s in sessions]
     if "--changed" in args:
         sessions, gone = changes(cfg, names, sessions, known, unreadable)
-    detached = [s["name"] for s in sessions if s["window"] == "none" and s["status"] != "parked"]
+    detached = [s["name"] for s in sessions if s["window"] == "none" and s["status"] not in ("parked", "waking")]
     missing = [n for n in names if n not in gone and n not in seen]
     if "--json" in args:
         print(json.dumps({"sessions": sessions, "detached": detached, "gone": gone, "missing": missing,

@@ -1,0 +1,74 @@
+export type Who = {
+  kind: 'coordinator' | 'worker' | 'named' | 'none'
+  name: string
+  coordinator: string
+  coordinatorWhy?: string
+  coordinatorId?: string
+  /** name as a report may write it -> the plugin's name */
+  events: Record<string, string>
+  todo: boolean
+  tags: string
+}
+
+export type Ask = { group: string; at: number | null; text: string }
+
+export type Listed = {
+  name: string
+  status: string
+  waitingFor: string | null
+  updatedAt: number | null
+  id: string | null
+  questions: { event: string; label: string; body: string; at: number | null }[]
+  ownerAt: number | null
+  text: string | null
+  error: string | null
+  partial: boolean
+  report: { event: string; body: string; at: number | null } | null
+  asks: Ask[]
+}
+
+/** An open question to the owner, or a block: held from a report or from the sweep until something settles it. */
+export type Held = {
+  name: string
+  kind: 'NEEDS-OWNER' | 'PAGE-READY' | 'block'
+  /** The session's id where two have one name, else ''. */
+  id: string
+  label: string | null
+  text: string
+  at: number
+}
+
+/** Up to when what a session asked is settled, by class. */
+export type Marks = { question?: number; block?: number; maybe?: number }
+
+export type LineGroup = 'NEEDS_YOU' | 'WORKING' | 'WAITING_ON_OTHERS' | 'IDLE' | 'PARKED'
+
+export type Line = { group: LineGroup; text: string; at: number }
+
+export type Item = {
+  text: string; label: string | null; named: string[]; session: string | null; url: string | null; at: number | null; meta: string
+}
+
+export type DayView = {
+  isApp: boolean; items: Item[]; waiting: number; unread: number; lines: string[]
+  unavailable: string[]; at: number | null; notice: string | null
+}
+
+export type Board = {
+  held: Record<string, Held>
+  marks: Record<string, Marks>
+  lines: Record<string, Line>
+  sessions: Listed[]
+  detached: string[]
+  missed: number[]
+  sweptAt: number | null
+  sweepError: string | null
+  day: DayView | null
+  dayError: string | null
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'aidex-coordinator': { board: Shaped<Board> }
+  }
+}

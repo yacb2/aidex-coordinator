@@ -1,5 +1,6 @@
 {
-  "description": "Start text by kind of session, one string per entry because Claude Code cuts a long one; and the procedure of a report when it arrives.",
+  "description": "Start text by kind of session, one string per entry because Claude Code cuts a long one; and the procedure of a report when it arrives. The module: the coordinator's pane and a worker's automatic report.",
+  "modules": ["./register.tsx"],
   "hooks": {
     "SessionStart": [
       {

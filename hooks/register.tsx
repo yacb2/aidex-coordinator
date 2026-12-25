@@ -1,0 +1,496 @@
+// One module, two parts, by the kind of session: the pane in a coordinator, the automatic report in a worker, nothing in any
+// other. It reads no profile: scripts/panel.py answers who the session is and what the pane shows.
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import { EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applySweep, tags, view } from './pane/board'
+import type { Entry } from './pane/board'
+import { clean, webHref } from './pane/text'
+import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
+import type { Board, Who } from '../types'
+
+const PANE = 'waiting'
+const TITLE = 'Waiting on you'
+const COLUMNS = 80
+const SESSIONS_MS = 30_000
+const DAY_MS = 120_000
+const DAY_TIMEOUT_MS = 270_000 // above what panel.py gives day.py
+const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
+const OWNER_ORIGINS = ['composer', 'bridge']
+const TOOL = 'mcp__aidex-coordinator__'
+
+const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-3' })
+
+let known: Who | null = null
+let asking: Promise<Who | null> | null = null
+let sentTags = '{}'
+const running: Record<string, Promise<void> | undefined> = {}
+const isAskedAgain: Record<string, boolean> = {}
+
+// Reports that arrived before the kind of this session was known.
+let early: { text: string; at: number }[] = []
+const turn = { isOwner: false, isReported: false, isSuccessor: false, isResumed: false }
+// The text of a prompt of the owner's typed into a turn that had already reported: that report does not cover it.
+let debt: string | null = null
+let pending: string[] = []
+let nextIsOwner = false
+let isFirstTurn = true
+
+async function run($: EngineInterface, argv: string[], timeoutMs: number) {
+  return $.process.run(argv, { timeoutMs, env: { CLAUDE_PROJECT_DIR: await $.session.root() } })
+}
+
+const script = ($: EngineInterface, name: string) => ['python3', '-I', `${$.plugin.root}/scripts/${name}`]
+
+const lastLine = (text: string) => text.split('\n').map(l => l.trim()).filter(l => l !== '').at(-1)
+
+const why = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** The JSON object panel.py prints, or `{ error }`. */
+async function panel($: EngineInterface, args: string[], timeoutMs: number): Promise<any> {
+  try {
+    const out = await run($, [...script($, 'panel.py'), ...args], timeoutMs)
+    let value: any
+    try {
+      value = JSON.parse(out.stdout)
+    } catch {}
+    if (typeof value?.error === 'string') return value
+    if (out.exitCode !== 0 || value === null || typeof value !== 'object') return { error: lastLine(out.stderr) ?? `exit ${out.exitCode}` }
+    return value
+  } catch (error) {
+    return { error: why(error) }
+  }
+}
+
+async function who($: EngineInterface): Promise<Who | null> {
+  const answer = await panel($, ['who', await $.session.id()], 20_000)
+  return typeof answer.kind === 'string' && answer.kind !== 'none' ? (answer as Who) : null
+}
+
+/** Who this session is: asked until it is known, then kept. */
+function identify($: EngineInterface): Promise<Who | null> {
+  if (known !== null) return Promise.resolve(known)
+  asking ??= who($)
+    .then(async found => {
+      known = found
+      if (found === null) return found
+      const held = early
+      early = []
+      if (found.kind !== 'coordinator') return found
+      await update($, board, (b: Board) => held.reduce((out, r) => applyReport(out, r.text, found.events, r.at), b))
+      await openPane($, found)
+      return found
+    })
+    .catch(error => {
+      $.ui.log(`aidex-coordinator: ${why(error)}`)
+      return null
+    })
+    .finally(() => {
+      asking = null
+    })
+  return asking
+}
+
+/** Never two runs of the same work at once: one asked for during a run follows it. */
+function once(key: string, work: () => Promise<void>): Promise<void> {
+  if (running[key] !== undefined) {
+    isAskedAgain[key] = true
+    return running[key]!
+  }
+  running[key] = (async () => {
+    do {
+      isAskedAgain[key] = false
+      await work()
+    } while (isAskedAgain[key])
+  })().finally(() => {
+    running[key] = undefined
+  })
+  return running[key]!
+}
+
+async function redraw($: EngineInterface) {
+  const now = await $.clock.now()
+  const b = await read($, board)
+  const count = view(b, now).entries.length
+  const title = count > 0 ? `${TITLE} · ${count}` : TITLE
+  const pane = (await $.ui.panes()).find(p => p.id === PANE)
+  if (pane && pane.title !== title) await $.ui.open({ id: PANE, title })
+
+  const want = JSON.stringify(tags(b, now))
+  if (!known?.tags || want === '{}' || want === sentTags) return
+  sentTags = want
+  try {
+    const out = await run($, ['sh', known.tags, want], 15_000)
+    if (out.exitCode !== 0) sentTags = '{}'
+  } catch {
+    sentTags = '{}'
+  }
+}
+
+// A tick while the same run is under way is skipped; a refresh that somebody asked for follows it.
+async function readSessions($: EngineInterface) {
+  const answer = await panel($, ['data', 'sessions'], 60_000)
+  const now = await $.clock.now()
+  await update($, board, (b: Board) => applySweep(b, answer.sweep ?? answer, now))
+  await redraw($)
+}
+
+async function readDay($: EngineInterface) {
+  const answer = await panel($, ['data', 'day'], DAY_TIMEOUT_MS)
+  await update($, board, (b: Board) => applyDay(b, answer.day ?? answer))
+  await redraw($)
+}
+
+const refreshSessions = ($: EngineInterface) => once('sessions', () => readSessions($))
+const refreshDay = ($: EngineInterface) => once('day', () => readDay($))
+const tick = (key: string, work: () => Promise<void>) => (running[key] === undefined ? once(key, work) : undefined)
+
+async function checkTodos($: EngineInterface) {
+  const out = await panel($, ['todo', 'check'], 300_000)
+  if (out.error !== undefined) $.ui.log(`aidex-coordinator: to-do check failed: ${out.error}`)
+  else if (Array.isArray(out.closed) && out.closed.length > 0) await refreshDay($)
+}
+
+async function openPane($: EngineInterface, self: Who) {
+  await $.command.register({
+    name: 'waiting',
+    description: 'Open or close the pane of what waits on you; "refresh" reads it again now',
+    argumentHint: '[refresh]',
+  })
+  await $.tool.register({
+    name: 'set_rows',
+    description:
+      'Sets the group and a one-line text for sessions on the waiting pane. One call can carry every row. ' +
+      'PARKED, WORKING, WAITING_ON_OTHERS and IDLE rows are only counted; a NEEDS_YOU line is drawn. ' +
+      'A newer report of that session outranks the line; group null clears it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        rows: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            properties: {
+              session: { type: 'string', description: 'Session name' },
+              group: { enum: [...LINE_GROUPS, null] },
+              line: { type: 'string', description: 'One plain sentence' },
+            },
+            required: ['session', 'group'],
+          },
+        },
+      },
+      required: ['rows'],
+    },
+  })
+  if (self.todo) {
+    await $.tool.register({
+      name: 'add_todo',
+      description: "Adds a to-do for the owner. check is optional and lets the project's command close it by itself.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'One plain sentence' },
+          check: { type: 'object', properties: { kind: { type: 'string' }, arg: { type: 'string' } }, required: ['kind', 'arg'] },
+        },
+        required: ['text'],
+      },
+    })
+    await $.tool.register({
+      name: 'close_todo',
+      description: "Closes a to-do by id. by 'owner' when the owner says it is done; without by, in this session's name.",
+      inputSchema: {
+        type: 'object',
+        properties: { id: { type: ['integer', 'string'] }, by: { enum: ['owner'] } },
+        required: ['id'],
+      },
+    })
+  }
+  void $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
+  $.clock.every(SESSIONS_MS, () => void tick('sessions', () => readSessions($)))
+  $.clock.every(DAY_MS, () => {
+    void tick('day', () => readDay($))
+    if (self.todo) void tick('todo', () => checkTodos($))
+  })
+  void refreshSessions($)
+  void refreshDay($)
+  if (self.todo) void once('todo', () => checkTodos($))
+}
+
+/** The only place that opens an address, and only a web one. */
+async function openUrl($: EngineInterface, url: string) {
+  const href = webHref(url)
+  if (href === null) return
+  await launch($, ['open', href], href)
+}
+
+async function launch($: EngineInterface, argv: string[], what: string) {
+  let reason = ''
+  try {
+    const out = await run($, argv, 60_000)
+    if (out.exitCode !== 0) reason = lastLine(out.stderr) ?? `exit ${out.exitCode}`
+  } catch (error) {
+    reason = why(error)
+  }
+  if (reason !== '') $.ui.toast(`Could not open ${what}: ${reason}`)
+}
+
+/** `who` asked anew, once more when it fails; a worker that is suddenly of no kind counts as a failure. */
+async function askAgain($: EngineInterface): Promise<any> {
+  const ask = async () => {
+    const answer = await panel($, ['who', await $.session.id()], 20_000)
+    const isLost = known?.kind === 'worker' && answer.kind === 'none'
+    return isLost ? { error: answer.reason ?? 'the kind of this session is unknown' } : answer
+  }
+  const first = await ask()
+  return first.error === undefined ? first : ask()
+}
+
+/** To the coordinator there is now; when nobody can be told, one log line. */
+async function tell($: EngineInterface, label: string, line: (self: Who) => string) {
+  try {
+    if (known !== null && known.kind !== 'worker') return
+    const self = await askAgain($)
+    if (self.error !== undefined) {
+      $.ui.log(`aidex-coordinator: ${label} not sent: ${self.error}`)
+      return
+    }
+    if (self.kind !== 'worker') return
+    if (!self.coordinator) {
+      $.ui.log(`aidex-coordinator: ${label} not sent: ${self.coordinatorWhy || 'no coordinator is listed'}`)
+      return
+    }
+    const to = self.coordinatorId ? { sessionId: self.coordinatorId } : self.coordinator
+    const sent = await $.session.send({ to, text: line(self) })
+    if (!sent.isDelivered) $.ui.log(`aidex-coordinator: ${label} not delivered: ${sent.reason}`)
+  } catch (error) {
+    $.ui.log(`aidex-coordinator: ${label} not sent: ${why(error)}`)
+  }
+}
+
+/** For the owner to type: a name may hold what a shell would read. */
+const quoted = (text: string) => (/^[^"$`\\!]*$/.test(text) ? `"${text}"` : `'${text.replace(/'/g, `'\\''`)}'`)
+
+/** A parked session has no window to show. */
+function sayHowToWake($: EngineInterface, session: string) {
+  const name = clean(session)
+  $.ui.toast(`${name} is parked: it has no window. Wake it with: python3 ${$.plugin.root}/scripts/watch.py wake ${quoted(name)}`)
+}
+
+const reportAs = (self: Who, event: string, body: string) => `[${self.name}] ${ownName(self.events, event)}: ${body}`
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    // Not awaited: the first prompt waits for this hook.
+    void identify($)
+    return next(e)
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    void identify($)
+    const isOwner = OWNER_ORIGINS.includes(e.origin.kind) && !e.text.startsWith(PARK_WAKE) && e.command === undefined
+    if (e.turnId === undefined) {
+      nextIsOwner = isOwner
+      const result = await next(e)
+      if (result.drop !== undefined) nextIsOwner = false
+      return result
+    }
+    const result = await next(e)
+    if (isOwner && result.drop === undefined) {
+      turn.isOwner = true
+      if (turn.isReported) debt = result.text
+      if (result.text.trim() !== '') pending = [...pending, result.text]
+    }
+    return result
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      // The prompt starts this turn, so this turn answers for it.
+      if (e.text === debt) debt = null
+      // The kickoff of a successor is not a prompt of the owner's, however it got here.
+      turn.isSuccessor = isFirstTurn && e.text.trim() === SUCCESSOR_KICKOFF
+      turn.isResumed = false
+      isFirstTurn = false
+      const at = pending.indexOf(e.text)
+      turn.isOwner = !turn.isSuccessor && (nextIsOwner || at >= 0)
+      turn.isReported = false
+      nextIsOwner = false
+      if (at >= 0) pending = pending.filter((_text, i) => i !== at)
+    }
+    return next(e)
+  })
+
+  on('session.send', async ($, e, next) => {
+    if (e.origin.kind !== 'model' || e.agentId !== undefined) return next(e)
+    const self = await identify($)
+    const written = self?.kind === 'worker' ? reportPattern(self.events).exec(e.text)?.[1]?.replace(/ /g, '-') : undefined
+    if (self === null || written === undefined) return next(e)
+    const found = await panel($, ['address', e.to, self.events[written]!], 20_000)
+    const to = typeof found.to === 'string' ? found.to : e.to
+    const result = await next(to === e.to ? e : { ...e, to })
+    if (result.isDelivered && found.coordinator === true) {
+      turn.isReported = true
+      debt = null
+      if (self.events[written] === 'RESUMED') turn.isResumed = true
+    }
+    return result
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      const isOwed = turn.isOwner && !turn.isReported && !e.isAborted
+      turn.isOwner = false
+      if (turn.isSuccessor && !turn.isResumed) {
+        void tell($, 'RESUMED', self => reportAs(self, 'RESUMED', 'successor started from the handoff brief'))
+      }
+      turn.isSuccessor = false
+      const owe = () => tell($, 'OWNER-TURN', self => reportAs(self, 'OWNER-TURN', summary(e.answer)))
+      if (isOwed) void owe()
+      // Whether that prompt went into this turn or starts the next one shows only when the next one starts.
+      else if (debt !== null && !e.isAborted) {
+        const owed = debt
+        $.clock.after(NEXT_TURN_MS, () => {
+          if (debt !== owed) return
+          debt = null
+          void owe()
+        })
+      } else debt = null
+      void identify($).then(self => (self?.kind === 'coordinator' ? refreshSessions($) : undefined))
+    }
+    return next(e)
+  })
+
+  on('session.receive', async ($, e, next) => {
+    const isPeer = e.origin.kind === 'peer' || e.origin.kind === 'peer-send-message'
+    if (isPeer && e.agentId === undefined) {
+      const now = await $.clock.now()
+      const self = known
+      if (self === null) {
+        early.push({ text: e.text, at: now })
+        void identify($)
+      } else if (self.kind === 'coordinator') {
+        await update($, board, (b: Board) => applyReport(b, e.text, self.events, now))
+        // Not awaited: the message does not wait for the tab marks.
+        void redraw($).catch(error => $.ui.log(`aidex-coordinator: ${why(error)}`))
+      }
+    }
+    return next(e)
+  })
+
+  on('command.run', { command: 'waiting' }, async ($, e, next) => {
+    if (known?.kind !== 'coordinator') return next(e)
+    const arg = e.args.trim()
+    if (arg === 'refresh') {
+      await Promise.all([refreshSessions($), refreshDay($)])
+      return { text: 'Refreshed.' }
+    }
+    if (arg !== '') return { text: 'Usage: /waiting [refresh]' }
+    if ((await $.ui.panes()).some(pane => pane.id === PANE)) {
+      await $.ui.close({ id: PANE })
+      return { text: 'Pane closed.' }
+    }
+    await $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
+    await redraw($)
+    return { text: 'Pane opened.' }
+  })
+
+  on('tool.call', { tool: `${TOOL}set_rows` }, async ($, e) => {
+    const now = await $.clock.now()
+    let out = { error: 'not applied' } as ReturnType<typeof applyRows>
+    await update($, board, (b: Board) => {
+      out = applyRows(b, (e as { rows?: unknown }).rows, now)
+      return 'error' in out ? b : out.board
+    })
+    if ('error' in out) return { deny: out.error }
+    await redraw($)
+    return { result: out.text }
+  })
+
+  on('tool.call', { tool: `${TOOL}add_todo` }, async ($, e) => {
+    const { text, check } = e as { text?: unknown; check?: { kind?: unknown; arg?: unknown } }
+    if (typeof text !== 'string' || text.trim() === '') return { deny: 'text must be a non-empty string' }
+    if (check != null && (typeof check.kind !== 'string' || typeof check.arg !== 'string')) return { deny: 'check must be {kind, arg}' }
+    const todo = JSON.stringify({ text, session: known?.name, ...(check == null ? {} : { check }) })
+    const out = await panel($, ['todo', 'add', todo], 300_000)
+    if (out.error !== undefined) return { deny: out.error }
+    await refreshDay($)
+    return { result: JSON.stringify(out) }
+  })
+
+  on('tool.call', { tool: `${TOOL}close_todo` }, async ($, e) => {
+    const { id, by } = e as { id?: unknown; by?: unknown }
+    if (!(Number.isInteger(id) && (id as number) >= 1) && !(typeof id === 'string' && id !== '')) return { deny: 'id is missing' }
+    if (by != null && by !== 'owner') return { deny: "by must be 'owner' when given" }
+    const out = await panel($, ['todo', 'close', JSON.stringify({ id, by: by ?? known?.name })], 300_000)
+    if (out.error !== undefined) return { deny: out.error }
+    await refreshDay($)
+    return { result: JSON.stringify(out) }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const b = await read($, board)
+    const now = await $.clock.now()
+    const v = view(b, now)
+    const seen = new Set<string>()
+    const keyOf = (base: string, i: number) => {
+      const key = seen.has(base) ? `${base}:${i}` : base
+      seen.add(key)
+      return key
+    }
+    const lines = (entry: Entry) => {
+      const when = age(entry.at, now)
+      const detail = [entry.stale ? 'CHANGED SINCE' : null, entry.label, entry.text].filter(p => p !== null && p !== '').join('  ')
+      return (
+        <Box flexDirection="column">
+          <Text bold>{when === '' ? entry.title : `${entry.title}  ·  ${when}`}</Text>
+          {entry.badge !== null && <Text color="warning">{entry.badge.toUpperCase()}</Text>}
+          {detail !== '' && <Text dimColor>{detail}</Text>}
+          {entry.meta !== '' && <Text dimColor>{entry.meta}</Text>}
+        </Box>
+      )
+    }
+    const row = (entry: Entry, i: number) => {
+      const { session, url, isParked } = entry
+      const press = (name: string) => (isParked ? sayHowToWake($, name) : launch($, [...script($, 'window.py'), 'attach', name], name))
+      return (
+        <Box flexDirection="column" marginBottom={1}>
+          {session !== null ? (
+            <Button
+              key={keyOf(`open:${clean(session)}`, i)}
+              label={entry.title}
+              plain
+              onPress={() => press(session)}
+            >
+              {lines(entry)}
+            </Button>
+          ) : (
+            lines(entry)
+          )}
+          {url !== null && (
+            <Button key={keyOf(`link:${url}`, i)} label={url} plain onPress={() => openUrl($, url)} />
+          )}
+        </Box>
+      )
+    }
+    const { working, waiting, parked, idle } = v.counts
+
+    return (
+      <Box flexDirection="column" paddingX={1}>
+        {v.notices.map(notice => (
+          <Text color="warning">{notice}</Text>
+        ))}
+        {v.entries.map(row)}
+        {v.blocked.length > 0 && <Text bold>Blocked</Text>}
+        {v.blocked.map(row)}
+        {v.lines.map(line => (
+          <Text>{line}</Text>
+        ))}
+        {v.empty !== null && <Text>{v.empty}</Text>}
+        {v.detached.length > 0 && <Text color="warning">{`NO WINDOW: ${v.detached.map(n => clean(n)).join(', ')}`}</Text>}
+        <Text dimColor>{`working ${working} · waiting on others ${waiting} · parked ${parked} · idle ${idle}`}</Text>
+      </Box>
+    )
+  })
+}
