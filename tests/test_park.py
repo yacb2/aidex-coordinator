@@ -124,6 +124,8 @@ class Parking(Base):
             code, out = self.call("message")
             self.assertEqual((code, self.left), (1, []), value)
             self.assertIn("'parked_folder' must be an absolute path", out)
+        self.profile(other_parked_folders=["/x", "lab"])
+        self.assertIn("'other_parked_folders' must be an absolute path", self.call("message")[1])
         self.profile(parked_folder="~/lab")
         with mock.patch.dict(os.environ, {"HOME": str(self.tmp)}):
             self.assertEqual(self.call("message")[0], 0)

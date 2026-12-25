@@ -34,6 +34,7 @@ DEFAULTS = {
     "tracker_command": [],
     "ticket_command": [],
     "parked_folder": "",
+    "other_parked_folders": [],
     "claude_command": ["claude"],
     "todo_command": [],
 }
@@ -96,8 +97,9 @@ def load(path):
     if not given["claude_command"]:
         raise ProfileError(f"{path}: 'claude_command' is empty")
     given["worker_env"] = {k: os.path.expanduser(v) for k, v in given.get("worker_env", {}).items()}
-    if given.get("parked_folder") and not given["parked_folder"].startswith(("/", "~")):
-        raise ProfileError(f"{path}: 'parked_folder' must be an absolute path or start with ~, so that every worktree has the same one")
+    folders = {"parked_folder": [given["parked_folder"]] if given.get("parked_folder") else [], "other_parked_folders": given.get("other_parked_folders", [])}
+    for key in (k for k, values in folders.items() if not all(v.startswith(("/", "~")) for v in values)):
+        raise ProfileError(f"{path}: {key!r} must be an absolute path or start with ~, so that every worktree has the same one")
     return {**DEFAULTS, **given}
 
 

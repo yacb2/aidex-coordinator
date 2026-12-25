@@ -201,8 +201,9 @@ def collect(cfg, names, procs):
             live.add(s.get("sessionId"))
             add(s, status=s.get("status") or "?", waitingFor=s.get("waitingFor"), updatedAt=s.get("updatedAt"),
                 window=window_of(s["pid"], procs))
-    for pattern, status in (("*.json", "parked"), ("*.waking", "waking")):  # a newer park hides the claim of an older one
-        for f in sorted(cfg["parked"].glob(pattern)):
+    # In this order: a newer park hides the claim of an older one, and a record of ours hides one of another system.
+    for where, pattern, status in ((cfg["parked"], "*.json", "parked"), (cfg["parked"], "*.waking", "waking"), *((o, "*.json", "parked") for o in cfg["others"])):
+        for f in sorted(where.glob(pattern)):
             r = record(f)
             if r and r.get("sessionId") not in live | parked:
                 parked.add(r.get("sessionId"))
@@ -271,7 +272,8 @@ def settings():
     if not prof.exists(path):
         raise prof.ProfileError(f"nothing to look at, no profile at {path}")
     p = prof.load(path)
-    return {"profile": p, "config": prof.config(), "parked": prof.records(path, p), "general": {own: event for event, own in p["event_names"].items()},
+    return {"profile": p, "config": prof.config(), "parked": prof.records(path, p),
+            "others": [pathlib.Path(prof.folder(path, o)) for o in p["other_parked_folders"]], "general": {own: event for event, own in p["event_names"].items()},
             "roots": [prof.folder(path, r) for r in p["project_roots"] or ["."]], "lock": prof.folder(path, p["test_lock"]),
             "key": hashlib.sha1(str(path).encode()).hexdigest()[:12]}
 

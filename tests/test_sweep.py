@@ -359,6 +359,20 @@ class Changed(Base):
         (self.config / "tmp/coordinator-parked").rename(self.project / "lab")
         self.assertEqual([s["name"] for s in self.data()["sessions"]], ["a"])
 
+    def test_the_records_of_another_system_are_listed(self):
+        other = self.tmp / "today"
+        self.profile(other_parked_folders=[str(other), "/nowhere"])
+        self.park("old", "s1")
+        self.park("both", "s2", until=["2026-12-25T09:00"])
+        (self.config / "tmp/coordinator-parked").rename(other)
+        (self.config / "tmp/coordinator-parked").mkdir()
+        self.park("both", "s2")
+        (other / "x.waking").write_text((other / "s1.json").read_text())
+        before = {f.name: f.read_text() for f in other.iterdir()}
+        got = self.data()["sessions"]
+        self.assertEqual([(s["name"], s["status"], s["waitsOn"]) for s in got], [("both", "parked", ["a message"]), ("old", "parked", ["a message"])])
+        self.assertEqual({f.name: f.read_text() for f in other.iterdir()}, before)
+
     def test_a_parked_session_of_another_folder_is_not_gone(self):
         self.park("P", "p1", cwd="/nowhere/else")
         self.data("--changed", "P")

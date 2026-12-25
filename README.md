@@ -101,6 +101,7 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `tracker_command` | `[]` | command that prints one line for each thing of the tracker that waits on the owner |
 | `ticket_command` | `[]` | command that reads tickets for the watcher, called with `<KEY>-<n>... since <UTC time>Z`; prints one line per event, tab separated: kind (`state`, `issue_comment`), key, author, text, ticket, UTC time. It leaves out what the running account or a bot wrote, and always prints the `state` line. Exit 0 when it read everything, else 1. Without it, a session cannot park on a ticket |
 | `parked_folder` | `""` | folder of the records of parked sessions, an absolute path or one that starts with `~`; without it, `tmp/coordinator-parked` in Claude Code's folder, one for the account |
+| `other_parked_folders` | `[]` | folders with the park records of another system, absolute or from `~`: the sweep lists those sessions, and nothing here wakes or changes them |
 | `claude_command` | `["claude"]` | what starts Claude Code when a parked session wakes |
 | `todo_command` | `[]` | command that keeps the owner's to-dos, called with `add <JSON>`, `close <JSON>` or `check`; prints JSON, `{"error": "..."}` when it fails. Without it the pane has no to-do tools |
 
