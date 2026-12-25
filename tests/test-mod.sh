@@ -10,6 +10,9 @@ listed="$(claude plugin --help 2>&1)"
 for verb in validate test; do
   grep -qE "^  $verb " <<<"$listed" || { echo "SKIP: claude has no 'plugin $verb'"; exit 2; }
 done
+# On a copy without what Claude Code writes in a plugin that it loads from a folder: those types know only the tools of the last session.
+mkdir "$TMP/plugin" && cp -R . "$TMP/plugin" && cd "$TMP/plugin" || exit 1
+rm -rf .git .claude-plugin/types tsconfig.json
 failed=0
 claude plugin validate . > "$TMP/validate.log" 2>&1 || failed=1
 # A type error of a file is only a warning there.
