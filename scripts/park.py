@@ -7,7 +7,7 @@
   park.py tell <session> <text>                     a message for a parked session, where the project has no bridge
 
 Exit: 0 done, 1 cannot, 2 wrong call, 4 something of the owner's is open here: nothing was recorded.
-Records are <config>/tmp/parked/<session id>.json and messages <config>/tmp/parked/<session id>.messages/*.txt. The watcher that
+Records are <session id>.json and messages <session id>.messages/*.txt, in parked_folder of the profile or <config>/tmp/parked. The watcher that
 reads both, wakes the session and removes them is a separate part.
 """
 import datetime
@@ -42,7 +42,8 @@ class Cannot(Exception):
 
 
 def folder():
-    return prof.config() / "tmp/parked"
+    path = prof.path_of({})
+    return prof.records(path, prof.load(path) if prof.exists(path) else prof.DEFAULTS)
 
 
 def write(path, text):
@@ -187,12 +188,13 @@ def park(args, now):
     p = prof.load(path)
     if prof.kind(p, s["name"]) == "coordinator":
         raise Cannot("this is the coordinator: it does not park, the others report to it")
+    readable(p, got["targets"])
+    os.environ["CLAUDE_PROJECT_DIR"] = str(path.parents[2])
     reason = still_open(s, p, path.parents[2], got["targets"], answered)
     if reason:
         print(f"park: not parked, {reason}", file=sys.stderr)
         return 4
-    r = make_record(s, procs, pid, p, got, now)
-    os.environ["CLAUDE_PROJECT_DIR"] = str(path.parents[2])
+    r = {**make_record(s, procs, pid, p, got, now), "project": str(path.parents[2])}
     write(folder() / f"{s['sessionId']}.json", json.dumps(r, indent=1))
     start_leaving(pid, r["parkedAt"])
     print(f"parked: {s['name']} waits on {', '.join(sweep.waits_on(r))}, since {r['since']}. Its process ends with this turn")
@@ -276,9 +278,16 @@ def parked(name):
     return found[0]
 
 
+def readable(p, targets):
+    if not p["ticket_command"] and any(kind == "ticket" for kind, _ in targets):
+        raise Cannot("the profile names no 'ticket_command', so nobody would see a change of that ticket: wait on something else")
+
+
 def related(name, kind, value):
     if kind not in TARGET or not TARGET[kind].fullmatch(value):
         raise Wrong(f"not understood: {kind} {value}")
+    path = prof.path_of({})
+    readable(prof.load(path) if prof.exists(path) else prof.DEFAULTS, [[kind, value]])
     f, r = parked(name)
     if [kind, value] not in r["targets"]:
         r["targets"].append([kind, value])

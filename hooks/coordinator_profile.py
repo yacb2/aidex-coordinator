@@ -32,6 +32,10 @@ DEFAULTS = {
     "day_command": [],
     "code_owners": [],
     "tracker_command": [],
+    "ticket_command": [],
+    "parked_folder": "",
+    "claude_command": ["claude"],
+    "todo_command": [],
 }
 
 
@@ -87,8 +91,10 @@ def load(path):
             raise ProfileError(f"{path}: 'launch_settings' has {pattern!r}, not a regular expression: {e}")
     if not all(re.fullmatch(r"[A-Z_][A-Z0-9_]*", k) for k in given.get("worker_env", {})):
         raise ProfileError(f"{path}: 'worker_env' takes names of variables, in capitals")
-    for key in ("related_command", "park_check", "day_command", "tracker_command"):
-        given[key] = [os.path.expanduser(a) for a in given.get(key, [])]
+    for key in ("related_command", "park_check", "day_command", "tracker_command", "ticket_command", "claude_command", "todo_command"):
+        given[key] = [os.path.expanduser(a) for a in given.get(key, DEFAULTS[key])]
+    if not given["claude_command"]:
+        raise ProfileError(f"{path}: 'claude_command' is empty")
     given["worker_env"] = {k: os.path.expanduser(v) for k, v in given.get("worker_env", {}).items()}
     return {**DEFAULTS, **given}
 
@@ -101,6 +107,11 @@ def folder(path, value):
 def config():
     """Claude Code's folder for this account."""
     return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+
+
+def records(path, profile):
+    """The folder of the park records, one for the account unless the profile names its own."""
+    return pathlib.Path(folder(path, profile["parked_folder"]) or config() / "tmp/parked")
 
 
 def session_name(payload):

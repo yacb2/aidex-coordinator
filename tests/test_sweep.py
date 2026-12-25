@@ -323,6 +323,13 @@ class Changed(Base):
         self.session("a", 10, cwd=self.tmp / "other")
         self.assertEqual(self.data("--changed")["gone"], [])
 
+    def test_the_records_have_the_folder_of_the_profile(self):
+        self.park("a", "s1")
+        self.profile(parked_folder="lab")
+        self.assertEqual(self.data()["sessions"], [])
+        (self.config / "tmp/parked").rename(self.project / "lab")
+        self.assertEqual([s["name"] for s in self.data()["sessions"]], ["a"])
+
     def test_a_parked_session_of_another_folder_is_not_gone(self):
         self.park("P", "p1", cwd="/nowhere/else")
         self.data("--changed", "P")

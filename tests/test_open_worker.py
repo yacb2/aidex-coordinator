@@ -225,7 +225,7 @@ class Launch(Base):
     def test_a_home_path_of_the_profile_is_expanded(self):
         path = self.tmp / ".context/profiles/coordinator.json"
         with mock.patch.dict(os.environ, {"HOME": "/home/robin"}):
-            for key in ("related_command", "park_check", "day_command", "tracker_command"):
+            for key in ("related_command", "park_check", "day_command", "tracker_command", "ticket_command", "claude_command", "todo_command"):
                 with self.subTest(key=key):
                     self.profile(**{key: ["~/bin/x", "--in", "~/data", "--in=~/data"]})
                     self.assertEqual(ow.prof.load(path)[key], ["/home/robin/bin/x", "--in", "/home/robin/data", "--in=~/data"])

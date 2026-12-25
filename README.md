@@ -66,6 +66,10 @@ One file per project: `<project>/.context/profiles/coordinator.json`. Every fiel
 | `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails |
 | `code_owners` | `[]` | GitHub accounts and organizations whose open changes `day` looks at, with `gh` |
 | `tracker_command` | `[]` | command that prints one line for each thing of the tracker that waits on the owner |
+| `ticket_command` | `[]` | command that reads tickets for the watcher, called with `<KEY>-<n>... since <UTC time>Z`; prints one line per event, tab separated: kind (`state`, `issue_comment`), key, author, text, ticket, UTC time. It leaves out what the running account or a bot wrote, and always prints the `state` line. Exit 0 when it read everything, else 1. Without it, a session cannot park on a ticket |
+| `parked_folder` | `""` | folder of the records of parked sessions; without it, `tmp/parked` in Claude Code's folder, one for the account |
+| `claude_command` | `["claude"]` | what starts Claude Code when a parked session wakes |
+| `todo_command` | `[]` | command that keeps the owner's to-dos, called with `add <JSON>`, `close <JSON>` or `check`; prints JSON, `{"error": "..."}` when it fails. Without it the pane has no to-do tools |
 
 `open.sh` is called as `open.sh --env K=V... [--settings <file>] <folder> <name> <prompt>`, the others with the name of the session.
 

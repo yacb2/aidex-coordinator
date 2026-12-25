@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
         self.profile()
 
     def profile(self, **value):
-        (self.project / ".context/profiles/coordinator.json").write_text(json.dumps({"worker_marker": "ACME_WORKER", **value}))
+        (self.project / ".context/profiles/coordinator.json").write_text(json.dumps({"worker_marker": "ACME_WORKER", "ticket_command": ["true"], **value}))
 
     def session(self, pid, *records, start=START, status="busy", name="AC-12 form"):
         (self.config / f"sessions/{pid}.json").write_text(json.dumps(
@@ -89,7 +89,7 @@ class Parking(Base):
         r = self.record()
         self.assertEqual(r.pop("env"), {"ACME_WORKER": "hub", "CLAUDE_CONFIG_DIR": str(self.config), "PATH": os.environ["PATH"], "TRACE": "on"})
         self.assertEqual(r, {
-            "name": "AC-12 form", "sessionId": "s1", "cwd": str(self.project), "slot": "slot-1",
+            "name": "AC-12 form", "sessionId": "s1", "cwd": str(self.project), "project": str(self.project), "slot": "slot-1",
             "flags": [],
             "targets": [["pr", "acme/shop.web#40"], ["ticket", "AC-12"]], "until": ["2030-01-02T09:30"], "files": ["/x/y z"],
             "since": "2026-12-24T11:00:00Z", "parkedAt": "2026-12-24T12:00:00.000Z"})
@@ -110,6 +110,20 @@ class Parking(Base):
                     self.assertEqual(r["flags"], ["--settings", value] if value else [])
                     self.assertEqual("AIDEX_COORDINATOR_SETTINGS" in r["env"], bool(value))
             shutil.rmtree(self.config / "tmp", ignore_errors=True)
+
+    def test_the_records_have_the_folder_of_the_profile(self):
+        self.profile(parked_folder="lab")
+        with mock.patch.object(park, "still_open", lambda *a: park.log("said while it parks") or ""):
+            self.assertEqual(self.call("message")[0], 0)
+        self.assertEqual(sorted(f.name for f in (self.project / "lab").iterdir()), ["park.log", "s1.json"])
+        self.assertFalse((self.config / "tmp").exists())
+
+    def test_a_ticket_that_nothing_reads_is_refused(self):
+        self.profile(ticket_command=[])
+        code, out = self.call(*WAIT)
+        self.assertEqual((code, self.record(), self.left), (1, None, []))
+        self.assertIn("ticket_command", out)
+        self.assertEqual(self.call("pr", "acme/shop#40", *WAIT[2:])[0], 0)
 
     def test_only_a_message(self):
         self.assertEqual(self.call("message")[0], 0)
@@ -327,6 +341,9 @@ class Parked(Base):
         self.assertEqual(self.record("p1")["targets"], [["ticket", "AC-12"], ["pr", "acme/shop#4"]])
         self.assertEqual(self.call("related", "AC-12 form", "pr", "shop#4")[0], 2)
         self.assertEqual(self.call("related", "AC-12", "pr", "acme/shop#4")[0], 1)
+        self.profile(ticket_command=[])
+        self.assertEqual(self.call("related", "AC-12 form", "ticket", "AC-13")[0], 1)
+        self.assertEqual(self.record("p1")["targets"], [["ticket", "AC-12"], ["pr", "acme/shop#4"]])
 
     def test_a_message_is_left_in_a_file(self):
         self.assertEqual(self.call("tell", "AC-12 form", "first\nline")[0], 0)

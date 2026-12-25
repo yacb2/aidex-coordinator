@@ -191,7 +191,7 @@ def collect(cfg, names, procs):
             live.add(s.get("sessionId"))
             add(s, status=s.get("status") or "?", waitingFor=s.get("waitingFor"), updatedAt=s.get("updatedAt"),
                 window=window_of(s["pid"], procs))
-    for f in sorted((config / "tmp/parked").glob("*.json")):
+    for f in sorted(cfg["parked"].glob("*.json")):
         r = record(f)
         if r and r.get("sessionId") not in live:
             parked.add(r.get("sessionId"))
@@ -260,7 +260,7 @@ def settings():
     if not prof.exists(path):
         raise prof.ProfileError(f"nothing to look at, no profile at {path}")
     p = prof.load(path)
-    return {"profile": p, "config": prof.config(), "general": {own: event for event, own in p["event_names"].items()},
+    return {"profile": p, "config": prof.config(), "parked": prof.records(path, p), "general": {own: event for event, own in p["event_names"].items()},
             "roots": [prof.folder(path, r) for r in p["project_roots"] or ["."]], "lock": prof.folder(path, p["test_lock"]),
             "key": hashlib.sha1(str(path).encode()).hexdigest()[:12]}
 
