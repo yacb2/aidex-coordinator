@@ -71,6 +71,32 @@ class Base(unittest.TestCase):
         return code, self.log.read_text().splitlines(), err.getvalue()
 
 
+class SilentTiler(Base):
+    """A tiler that waits for a permission nobody gives: the window command runs all the same, and the call comes back."""
+
+    def silent(self, verb):
+        self.tiler()
+        path = self.tmp / "bin/tatami"
+        path.write_text(path.read_text().replace("case $1 in", f"case $1 in\n  {verb}) exec sleep 5 ;;", 1))
+        self.patch_limit = mock.patch.object(window, "TILER_LIMIT", 0.3, create=True)
+        self.patch_limit.start()
+        self.addCleanup(self.patch_limit.stop)
+
+    def test_each_call_of_it(self):
+        for verb in ("windows", "hold", "tile"):
+            with self.subTest(verb=verb):
+                self.silent(verb)
+                start = time.monotonic()
+                code, log, err = self.call("attach", "AC-12 form")
+                self.assertLess(time.monotonic() - start, 4)
+                self.assertEqual((code, log.count("attach AC-12 form")), (0, 1))
+                self.assertEqual("the tiler failed" in err, verb != "hold", err)
+
+    def test_one_that_does_not_list_is_not_asked_again(self):
+        self.silent("windows")
+        self.assertEqual(self.call("attach", "AC-12 form")[1], ["tatami windows", "attach AC-12 form"])
+
+
 class Commands(Base):
     def test_without_the_tiler_only_the_command_runs(self):
         self.assertEqual(self.call("open", "--env", "A=b c", "/x", "AC-12 form", "do it"), (0, ["open --env A=b c /x AC-12 form do it"], ""))

@@ -19,6 +19,7 @@ import coordinator_profile as prof  # noqa: E402
 
 VERBS = ("open", "attach", "detach", "close")
 WAIT = 5  # seconds: the tiler sees a new or closed window a moment after the command returns
+TILER_LIMIT = 10  # seconds for each call of the tiler: one that waits for a permission of the system never answers
 
 
 def look(script, *args):
@@ -77,8 +78,19 @@ def held_by(name, cwd):
     return ""
 
 
+def tiler(*args, **more):
+    """What a call of the tiler gave, or None when it did not come back in time."""
+    try:
+        return subprocess.run(["tatami", *args], timeout=TILER_LIMIT, **more)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def windows(space):
-    r = subprocess.run(["tatami", "windows"], capture_output=True, text=True)
+    """The windows of that space, or None."""
+    r = tiler("windows", capture_output=True, text=True)
+    if r is None:
+        return None
     rows = [line.split("\t") for line in r.stdout.splitlines()]
     return {f[2] for f in rows if len(f) > 5 and f[5] == space}
 
@@ -112,14 +124,15 @@ def main(args):
     if not space:
         return subprocess.run(["sh", command, *rest]).returncode
     before = windows(space)
-    if verb in ("open", "attach"):  # the new window does not take the keyboard from the owner
-        subprocess.run(["tatami", "hold", "8"], capture_output=True)
+    if before is not None and verb in ("open", "attach"):  # the new window does not take the keyboard from the owner
+        tiler("hold", "8", capture_output=True)
     code = subprocess.run(["sh", command, *rest]).returncode
-    end, after = time.monotonic() + WAIT, windows(space)
-    while code == 0 and after == before and time.monotonic() < end:
+    end, after = time.monotonic() + WAIT, None if before is None else windows(space)
+    while code == 0 and after == before and after is not None and time.monotonic() < end:
         time.sleep(0.25)
         after = windows(space)
-    if subprocess.run(["tatami", "tile", space, *sorted(after - before)]).returncode:
+    tiled = None if before is None or after is None else tiler("tile", space, *sorted(after - before))
+    if tiled is None or tiled.returncode:
         print("window: the tiler failed; the window command itself was not affected", file=sys.stderr)
     return code
 
