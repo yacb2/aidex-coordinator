@@ -1,4 +1,5 @@
-"""The project's profile, `<project>/.context/profiles/coordinator.json`, and the kind of session it makes of this one."""
+"""The project's profile, `<project>/.context/profiles/coordinator.json`, with `coordinator.local.json` of this computer over it, and
+the kind of session it makes of this one."""
 import json
 import os
 import pathlib
@@ -60,7 +61,35 @@ def exists(path):
     return True
 
 
+def main_checkout(project):
+    """The same folder in the main checkout when it is in a git worktree, which has no ignored files; else the folder itself."""
+    project = project.resolve()
+    for top in (project, *project.parents):
+        git = top / ".git"
+        if git.is_file():
+            m = re.fullmatch(r"gitdir: (.+)/\.git/worktrees/[^/\n]+\n?", os.fsdecode(git.read_bytes()))
+            return pathlib.Path(os.path.normpath(top / m[1])) / project.relative_to(top) if m else project
+        if git.is_dir():
+            break
+    return project
+
+
+def local(path):
+    """(the file of this computer, what it holds). Each field in it takes the place of the whole field of the shared profile."""
+    try:
+        file = main_checkout(path.parents[2]) / ".context/profiles/coordinator.local.json"
+        found = exists(file)
+    except (OSError, ValueError, RuntimeError) as e:
+        raise ProfileError(f"{path}: its main checkout cannot be found: {e}")
+    return file, checked(file) if found else {}
+
+
 def load(path):
+    return {**DEFAULTS, **checked(path), **local(path)[1]}
+
+
+def checked(path):
+    """What one file holds, or ProfileError."""
     try:
         given = json.loads(path.read_text())
     except (OSError, ValueError) as e:
@@ -93,14 +122,16 @@ def load(path):
     if not all(re.fullmatch(r"[A-Z_][A-Z0-9_]*", k) for k in given.get("worker_env", {})):
         raise ProfileError(f"{path}: 'worker_env' takes names of variables, in capitals")
     for key in ("related_command", "park_check", "day_command", "tracker_command", "ticket_command", "claude_command", "todo_command"):
-        given[key] = [os.path.expanduser(a) for a in given.get(key, DEFAULTS[key])]
-    if not given["claude_command"]:
+        if key in given:
+            given[key] = [os.path.expanduser(a) for a in given[key]]
+    if given.get("claude_command") == []:
         raise ProfileError(f"{path}: 'claude_command' is empty")
-    given["worker_env"] = {k: os.path.expanduser(v) for k, v in given.get("worker_env", {}).items()}
+    if "worker_env" in given:
+        given["worker_env"] = {k: os.path.expanduser(v) for k, v in given["worker_env"].items()}
     folders = {"parked_folder": [given["parked_folder"]] if given.get("parked_folder") else [], "other_parked_folders": given.get("other_parked_folders", [])}
     for key in (k for k, values in folders.items() if not all(v.startswith(("/", "~")) for v in values)):
         raise ProfileError(f"{path}: {key!r} must be an absolute path or start with ~, so that every worktree has the same one")
-    return {**DEFAULTS, **given}
+    return given
 
 
 def folder(path, value):

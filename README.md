@@ -75,6 +75,11 @@ prints `{"messages": [...]}` and marks nothing read.
 
 One file per project: `<project>/.context/profiles/coordinator.json`. Every field is optional.
 
+What differs on one computer goes beside it in `coordinator.local.json`, which git should ignore. Each field there replaces the whole field of the
+shared file, a list or an object too; an empty value switches it off, except for `coordinator`, `worker_marker` and `claude_command`, which cannot
+be empty. Write its paths absolute or from `~`: a git worktree uses the file of its main checkout (not a worktree of a submodule or of a
+repository whose `.git` is elsewhere, which use their own). `job.py status` says which fields it replaces.
+
 | Field | Default | What it is |
 |---|---|---|
 | `coordinator` | `"coordinator"` | name of the coordinating session |

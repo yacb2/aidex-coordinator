@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""hooks/coordinator_profile.py: the file of this computer, read over the profile that a repository shares."""
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "hooks"))
+import coordinator_profile as prof  # noqa: E402
+
+SHARED = ".context/profiles/coordinator.json"
+LOCAL = ".context/profiles/coordinator.local.json"
+
+
+class Local(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.main = self.tmp / "acme"
+        self.write(self.main, SHARED, tiler_space="home", worker_env={"A": "1", "B": "2"}, ports=["8000"], day_command=["day"])
+
+    def write(self, project, name, **value):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(json.dumps(value))
+
+    def git(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run(["git", *who, *args], cwd=self.main, env=env, check=True, capture_output=True)
+
+    def load(self, project=None):
+        return prof.load((project or self.main) / SHARED)
+
+    def test_each_field_of_it_replaces_the_whole_field(self):
+        self.write(self.main, LOCAL, tiler_space="", worker_env={"A": "3"}, ports=[], day_command=[])
+        p = self.load()
+        self.assertEqual((p["tiler_space"], p["worker_env"], p["ports"], p["day_command"]), ("", {"A": "3"}, [], []))
+
+    def test_a_field_that_it_does_not_name_stays(self):
+        shared = {**prof.DEFAULTS, "tiler_space": "home", "worker_env": {"A": "1", "B": "2"}, "ports": ["8000"], "day_command": ["day"]}
+        self.assertEqual(self.load(), shared)
+        self.write(self.main, LOCAL, tiler_space="work")
+        self.assertEqual(self.load(), {**shared, "tiler_space": "work"})
+
+    def test_a_wrong_one_is_an_error_that_names_it(self):
+        for value in ({"nope": ""}, {"tiler_space": 3}, {"coordinator": " "}, {"claude_command": []}, {"parked_folder": "parked"}):
+            with self.subTest(value=value):
+                self.write(self.main, LOCAL, **value)
+                self.assertRaisesRegex(prof.ProfileError, r"coordinator\.local\.json", self.load)
+        (self.main / LOCAL).write_text("")
+        self.assertRaisesRegex(prof.ProfileError, r"coordinator\.local\.json", self.load)
+        (self.main / LOCAL).unlink()
+        (self.main / LOCAL).symlink_to(self.tmp / "nowhere")
+        self.assertRaisesRegex(prof.ProfileError, r"coordinator\.local\.json", self.load)
+
+    def test_a_worktree_reads_that_of_its_main_checkout(self):
+        self.write(self.main, "apps/web/" + SHARED, tiler_space="home")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.write(self.main, LOCAL, tiler_space="work")
+        self.write(self.main, "apps/web/" + LOCAL, tiler_space="web")
+        for option in ("false", "true"):
+            wt = self.tmp / f"wt-{option}"
+            self.git("-c", f"worktree.useRelativePaths={option}", "worktree", "add", "-q", "--detach", str(wt))
+            self.assertEqual(self.load(wt)["tiler_space"], "work")
+            self.assertEqual((wt / ".git").read_text().startswith("gitdir: .."), option == "true")
+            self.assertEqual(self.load(wt / "apps/web")["tiler_space"], "web")  # a project in a folder of the repository
+            (self.tmp / "deep/er").mkdir(parents=True, exist_ok=True)
+            for project, space in ((wt, "work"), (wt / "apps/web", "web")):
+                link = self.tmp / f"deep/er/{option}-{space}"
+                link.symlink_to(project)
+                self.assertEqual(self.load(link)["tiler_space"], space)
+            self.write(wt, LOCAL, tiler_space="mine")  # one file for the computer, not one for each worktree
+            self.assertEqual(self.load(wt)["tiler_space"], "work")
+
+    def test_a_submodule_or_an_unknown_git_file_reads_its_own(self):
+        self.write(self.main, LOCAL, tiler_space="work")
+        for text in (f"gitdir: {self.tmp}/super/.git/modules/acme\n", "nonsense\n", ""):
+            (self.main / ".git").write_text(text)
+            self.assertEqual(self.load()["tiler_space"], "work", text)
+
+    def test_a_git_file_with_strange_bytes(self):
+        (self.main / ".git").write_bytes(b"gitdir: /caf\xe9/.git/worktrees/x\n")
+        self.assertEqual(self.load()["tiler_space"], "home")
+        (self.main / ".git").write_bytes(b"gitdir: /a\0b/.git/worktrees/x\n")
+        self.assertRaises(prof.ProfileError, self.load)
+
+
+if __name__ == "__main__":
+    unittest.main()

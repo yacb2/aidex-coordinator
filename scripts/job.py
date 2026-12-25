@@ -101,6 +101,9 @@ def status(label, records, plist):
     pid = re.search(r"^\s*pid = ([0-9]+)", said or "", re.M)
     print(f"{label}: {'not loaded' if said is None else f'loaded, pid {pid[1]}' if pid else 'loaded, not running'}")
     print(f"records: {records}")
+    file, fields = prof.local(prof.path_of({}))
+    if fields:
+        print(f"{file} replaces: {', '.join(sorted(fields))}")
     try:
         lines = (records / "watch.log").read_text(errors="replace").splitlines()[-SHOWN:]
     except OSError:

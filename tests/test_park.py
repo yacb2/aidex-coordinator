@@ -118,6 +118,16 @@ class Parking(Base):
         self.assertEqual(sorted(f.name for f in (self.project / "lab").iterdir()), ["park.log", "s1.json"])
         self.assertFalse((self.config / "tmp").exists())
 
+    def test_from_a_worktree_the_values_are_those_of_the_main_checkout(self):
+        main, records = self.tmp / "main", self.tmp / "records"
+        (main / ".context/profiles").mkdir(parents=True)
+        (main / ".context/profiles/coordinator.local.json").write_text(json.dumps({"parked_folder": str(records)}))
+        (self.project / ".git").write_text(f"gitdir: {main}/.git/worktrees/acme\n")
+        code, out = self.call(*WAIT)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([p.name for p in records.glob("*.json")], ["s1.json"])
+        self.assertIsNone(self.record())
+
     def test_a_folder_that_each_worktree_would_read_as_its_own_is_refused(self):
         for value in ("lab", "./lab", "../lab"):
             self.profile(parked_folder=value)

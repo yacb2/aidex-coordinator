@@ -136,6 +136,15 @@ class Install(Base):
                 self.assertIn("not permitted", out)
         self.assertEqual((self.calls, self.agents.exists(), (self.config / "tmp").exists()), ([], False, False))
 
+    def test_status_says_what_the_file_of_this_computer_replaces(self):
+        self.assertNotIn("coordinator.local.json", self.main("status")[1])
+        local = self.project / ".context/profiles/coordinator.local.json"
+        local.write_text(json.dumps({"worker_env": {"TOKEN": "hidden"}, "tiler_space": ""}))
+        code, out = self.main("status")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"{local} replaces: tiler_space, worker_env", out)
+        self.assertNotIn("hidden", out)
+
     def test_not_where_another_watcher_works(self):
         folder = self.config / "tmp/coordinator-parked"
         folder.mkdir(parents=True)
