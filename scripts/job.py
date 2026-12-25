@@ -78,7 +78,7 @@ def install(label, records, plist):
     if running:
         bootout(label)
     plist.write_bytes(plistlib.dumps({
-        "Label": label, "ProgramArguments": [sys.executable, "-I", str(HERE / "watch.py"), "run", "--folder", str(records)],
+        "Label": label, "ProgramArguments": [sys.executable, "-I", str(HERE / "watch.py"), "--folder", str(records), "run"],
         "KeepAlive": True, "RunAtLoad": True, "StandardErrorPath": str(records / "watch.err"), "EnvironmentVariables": env}))
     for attempt in range(TRIES):
         code, _, error = run(["launchctl", "bootstrap", domain(), str(plist)])

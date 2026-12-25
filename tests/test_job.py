@@ -73,11 +73,30 @@ class Install(Base):
         self.assertEqual((code, self.loaded), (0, {self.label}), out)
         folder = str(self.config / "tmp/coordinator-parked")
         self.assertEqual(self.plist(self.label), {
-            "Label": self.label, "ProgramArguments": [sys.executable, "-I", str(ROOT / "scripts/watch.py"), "run", "--folder", folder],
+            "Label": self.label, "ProgramArguments": [sys.executable, "-I", str(ROOT / "scripts/watch.py"), "--folder", folder, "run"],
             "KeepAlive": True, "RunAtLoad": True, "StandardErrorPath": folder + "/watch.err",
             "EnvironmentVariables": {"HOME": str(self.tmp), "PATH": "/bin", "CLAUDE_CONFIG_DIR": str(self.config)}})
         self.assertTrue((self.config / "tmp/coordinator-parked").is_dir())
         self.assertIn(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(self.agents / f"{self.label}.plist")], self.calls)
+
+    def test_the_watcher_takes_the_call_that_the_job_writes(self):
+        self.main("install")
+        python, isolated, script, *args = self.plist(self.label)["ProgramArguments"]
+        passes, out = [], io.StringIO()
+
+        class Stop(Exception):
+            pass
+
+        def sleep(seconds):
+            raise Stop
+
+        with mock.patch.object(job.watch.Watcher, "once", lambda watcher: passes.append(watcher.folder)), \
+                mock.patch.object(job.watch, "SLEEP", sleep), contextlib.redirect_stderr(out):
+            try:
+                self.fail(f"the watcher ended with {job.watch.main(args)} on {args}")
+            except Stop:
+                pass
+        self.assertEqual(passes, [self.config / "tmp/coordinator-parked"])
 
     def test_a_folder_of_its_own_is_in_the_label(self):
         folder = str(self.project / "lab records")
@@ -85,7 +104,7 @@ class Install(Base):
         label = f"{self.label}.lab-records-{hashlib.sha1(folder.encode()).hexdigest()[:6]}"
         self.assertEqual(self.main("install")[0], 0)
         self.assertEqual(self.loaded, {label})
-        self.assertEqual(self.plist(label)["ProgramArguments"][-1], folder)
+        self.assertEqual(self.plist(label)["ProgramArguments"][-2], folder)
 
     def test_without_a_config_variable(self):
         del os.environ["CLAUDE_CONFIG_DIR"]
