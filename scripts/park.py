@@ -50,6 +50,7 @@ def folder():
 def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.touch(0o600)  # a record holds the values of worker_env
     tmp.write_text(text)
     tmp.replace(path)
 

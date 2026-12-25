@@ -147,6 +147,10 @@ class Parking(Base):
         self.assertIn("ticket_command", out)
         self.assertEqual(self.call("pr", "acme/shop#40", *WAIT[2:])[0], 0)
 
+    def test_a_record_is_only_for_its_owner(self):
+        self.assertEqual(self.call("message")[0], 0)
+        self.assertEqual((self.config / "tmp/coordinator-parked/s1.json").stat().st_mode & 0o777, 0o600)
+
     def test_only_a_message(self):
         self.assertEqual(self.call("message")[0], 0)
         r = self.record()
