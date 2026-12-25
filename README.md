@@ -55,7 +55,8 @@ parked, shows its error in the sweep and is tried again at growing intervals, at
 `python3 <plugin>/scripts/watch.py wake "<exact name>"`.
 
 Neither the job nor a woken session loads your shell. A variable that `gh`, your `ticket_command` or the session needs (for example
-`GH_CONFIG_DIR`) goes in `worker_env`, so the record carries it. A folder with the `watch.log` or `.watch.lock` of another watcher is refused: give
+`GH_CONFIG_DIR`) goes in `worker_env`, so the record carries it. When the plugin is loaded with `CLAUDE_CODE_PLUGIN_DIRS`, that variable goes there too,
+or the session wakes without the plugin. The job keeps the `PATH` of the shell that ran `install`. A folder with the `watch.log` or `.watch.lock` of another watcher is refused: give
 this one its own with `parked_folder`. A `bridge_client` is called as `address <name>` and `read <address>`; `read`
 prints `{"messages": [...]}` and marks nothing read.
 
