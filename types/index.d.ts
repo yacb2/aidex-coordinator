@@ -36,6 +36,8 @@ export type Held = {
   label: string | null
   text: string
   at: number
+  /** It came by a handoff: when the owner's first message there was written, which opened the session and answers nothing; null until it is seen. */
+  openedAt?: number | null
 }
 
 /** Up to when what a session asked is settled, by class. */
@@ -59,6 +61,8 @@ export type Board = {
   marks: Record<string, Marks>
   lines: Record<string, Line>
   sessions: Listed[]
+  /** Every name that a sweep listed: one that never was may work outside the project roots. */
+  known: string[]
   detached: string[]
   missed: number[]
   sweptAt: number | null

@@ -19,7 +19,7 @@ const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next 
 const OWNER_ORIGINS = ['composer', 'bridge']
 const TOOL = 'mcp__aidex-coordinator__'
 
-const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-3' })
+const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-4' })
 
 let known: Who | null = null
 let asking: Promise<Who | null> | null = null
@@ -484,6 +484,8 @@ export const register: Register = on => {
         {v.entries.map(row)}
         {v.blocked.length > 0 && <Text bold>Blocked</Text>}
         {v.blocked.map(row)}
+        {v.closed.length > 0 && <Text bold>Left open by closed sessions</Text>}
+        {v.closed.map(row)}
         {v.lines.map(line => (
           <Text>{line}</Text>
         ))}

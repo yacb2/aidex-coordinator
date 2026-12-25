@@ -21,7 +21,8 @@ const question = (event: string, body: string, min: number) => ({ event, label: 
 const titles = (board: Board, at = NOW) => view(board, at).entries.map(e => e.title)
 const blocked = (board: Board, at = NOW) => view(board, at).blocked.map(e => e.title)
 const texts = (board: Board, at = NOW) => view(board, at).entries.map(e => e.text)
-const rows = (board: Board, at = NOW) => [...view(board, at).entries, ...view(board, at).blocked]
+const closed = (board: Board, at = NOW) => view(board, at).closed.map(e => [e.title, e.text])
+const rows = (board: Board, at = NOW) => [...view(board, at).entries, ...view(board, at).blocked, ...view(board, at).closed]
 
 // ---- the table: every kind of item against every event ----
 
@@ -94,7 +95,7 @@ const SETTLES: Record<Item, string[]> = {
   block: ['set_rows WORKING', 'set_rows null', 'POSTED', 'DONE', 'UPDATE'],
   maybe: ['set_rows NEEDS_YOU', 'set_rows WORKING', 'set_rows null', 'the owner wrote there', 'a newer app list'],
 }
-// What only the sweep knows of goes with the session; the rest stays, marked.
+// What only the sweep knows of goes with the session; the rest stays, out of the count.
 const ONLY_SWEPT: Item[] = ['dialog', 'parkError', 'maybe']
 
 for (const item of Object.keys(ITEMS) as Item[]) {
@@ -110,7 +111,7 @@ for (const item of Object.keys(ITEMS) as Item[]) {
       const gone = swept(after.board, [], T(6))
       const found = rows(gone, T(6)).filter(IS[item])
       expect(found.length > 0, `${item} after ${event}, unlisted`).toBe(left && !ONLY_SWEPT.includes(item))
-      for (const row of found) expect(row.badge, `${item} after ${event}`).toBe('not listed')
+      expect(view(gone, T(6)).closed.filter(IS[item]), `${item} after ${event}, closed`).toEqual(found)
     }
   })
 }
@@ -189,6 +190,69 @@ test('a handoff and a resume move what is open to the successor', () => {
   }
   for (const line of ['[a] HANDOFF: to somebody', '[b (2)] RESUMED: from b']) expect(titles(got(open, line)), line).toEqual(['a', 'a'])
   expect(titles(got(got(open, '[a (2)] RESUMED: from a'), '[a] RESUMED: x'))).toEqual(['a (2)', 'a (2)'])
+})
+
+test('what a closed session left open is shown apart, not counted, and marks no tab', () => {
+  const w = world(listed('a'))
+  const open = set(got(got(w.board, '[a] NEEDS-OWNER: q', T(-8)), '[a] BLOCKED: b', T(-7)), 'NEEDS_YOU', T(-6))
+  const v = view(swept(open, []), NOW)
+
+  expect([v.entries, v.blocked, v.groups]).toEqual([[], [], {}])
+  expect(v.closed.map(e => [e.text, e.session])).toEqual([['q', null], ['b', null], ['LINE', null]])
+  expect(v.empty).toBe(null)
+  // It is back, or somebody settled it.
+  expect(titles(swept(swept(open, []), [listed('a')], T(1)), T(1))).toEqual(['a', 'a'])
+  expect(closed(set(swept(open, []), null))).toEqual([])
+})
+
+test('a session is closed only when a list that was read whole and is fresh no longer has it', () => {
+  const held = got(world(listed('a')).board, '[a] NEEDS-OWNER: q', T(-8))
+  const cases: [string, Board, number][] = [
+    ['a sweep that failed', applySweep(swept(held, []), { error: 'boom' }, NOW), 0],
+    ['a session that could not be read', swept(held, [], NOW, { unreadable: [42] }), 0],
+    ['an old list', swept(held, []), 3],
+    ['asked while the list was read', got(swept(world(listed('a')).board, [], T(1)), '[a] NEEDS-OWNER: q', NOW), 1],
+    ['asked just under two minutes before the list', swept(got(world(listed('a')).board, '[a] NEEDS-OWNER: q', T(-2) + 1), []), 0],
+    ['never listed: it may work outside the project roots', swept(got(EMPTY, '[a] NEEDS-OWNER: q', T(-8)), []), 0],
+  ]
+  for (const [why, board, at] of cases) {
+    expect([titles(board, T(at)), closed(board, T(at))], why).toEqual([['a'], []])
+    expect(rows(board, T(at))[0]!.badge, why).toBe('not listed')
+  }
+  // The edges: asked two minutes before the list, and a list of two minutes ago.
+  const edge = swept(got(world(listed('a')).board, '[a] NEEDS-OWNER: q', T(-2)), [])
+  expect(closed(edge, T(2))).toEqual([['a', 'q']])
+})
+
+test('the first prompt of a successor answers nothing, and what the owner writes there later does', () => {
+  const held = got(world(listed('a (2)')).board, '[a (2)] NEEDS-OWNER: q', T(-8))
+  const opened = [listed('a (3)', { ownerAt: T(-2) })]
+  for (const told of ['[a (2)] HANDOFF: -> a (3)', '[a (3)] RESUMED: from a (2)']) {
+    // Listed before its first prompt, or only after it.
+    for (const first of [swept(got(held, told, T(-5)), [listed('a (3)')], T(-4)), got(held, told, T(-5))]) {
+      const board = swept(swept(first, opened), opened, T(1))
+      expect(titles(board, T(1)), told).toEqual(['a (3)'])
+      expect(titles(swept(board, [listed('a (3)', { ownerAt: T(5) })], T(6)), T(6)), told).toEqual([])
+    }
+  }
+})
+
+test('a handoff takes no question away when the successor already holds one of its kind', () => {
+  // The handoff of the first was not heard; then the second hands off and the third says so.
+  const first = got(world(listed('a')).board, '[a] NEEDS-OWNER: q1', T(-9))
+  const second = got(swept(first, [listed('a (2)')], T(-8)), '[a (2)] NEEDS-OWNER: q2', T(-7))
+  const third = swept(got(second, '[a (2)] HANDOFF: -> a (3)', T(-6)), [listed('a (3)', { ownerAt: T(-5) })], T(-4))
+  const board = swept(got(third, '[a (3)] RESUMED: from a (2)', T(-3)), [listed('a (3)', { ownerAt: T(-5) })])
+
+  expect([texts(board), closed(board)]).toEqual([['q2'], [['a', 'q1']]])
+})
+
+test('a handoff does not put an old line over a newer one of the successor', () => {
+  const both = swept(EMPTY, [listed('a'), listed('a (2)')])
+  const lines = (first: number, second: number) => set(set(both, 'WORKING', T(first), 'a'), 'NEEDS_YOU', T(second), 'a (2)')
+
+  expect(titles(got(lines(-9, -5), '[a (2)] RESUMED: from a'))).toEqual(['a (2)'])
+  expect(titles(got(lines(-5, -9), '[a (2)] RESUMED: from a'))).toEqual([])
 })
 
 test('two sessions with one name are two', () => {

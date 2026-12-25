@@ -3,7 +3,7 @@ import type { Board, DayView, Held, Item, Line, LineGroup, Listed, Marks } from 
 import { clean, webHref } from './text'
 
 export const EMPTY: Board = {
-  held: {}, marks: {}, lines: {}, sessions: [], detached: [], missed: [], sweptAt: null, sweepError: null, day: null, dayError: null,
+  held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, day: null, dayError: null,
 }
 export const LINE_GROUPS: LineGroup[] = ['NEEDS_YOU', 'WORKING', 'WAITING_ON_OTHERS', 'IDLE', 'PARKED']
 
@@ -46,22 +46,28 @@ function olderOf(names: string[], name: string): string | undefined {
     .sort((a, b) => parts(b).n - parts(a).n)[0]
 }
 
+/** It was listed, and a list that was read whole no longer has it. */
+const isGone = (board: Board, name: string): boolean =>
+  board.sweepError === null && board.missed.length === 0 && board.known.includes(name) && !board.sessions.some(s => s.name === name)
+
 // The pane is a union of items, and each goes only by its own settling:
 //   line of NEEDS_YOU    a later set_rows for that session
 //   question, per kind   POSTED, DONE, the owner writing there, a later set_rows other than NEEDS_YOU
 //   block                UPDATE, POSTED, DONE, a later set_rows other than NEEDS_YOU
 //   maybe                any later set_rows, the owner writing there, a newer list of the day app that names the session
 //   dialog, park error   the sweep no longer shows them
+// What a closed session left open is still shown, apart and out of the count.
 
 const classOf = (kind: Held['kind']) => (kind === 'block' ? 'block' : 'question')
+const isOpening = (h: Held, at: number) => h.openedAt !== undefined && at <= (h.openedAt ?? at)
 const keyOf = (h: Held) => JSON.stringify([h.name, h.kind, h.id])
 
 /** Takes away what was asked up to `at`; a mark stops the sweep from bringing it back. With an `id`, of that one session only. */
-function settle(board: Board, name: string, classes: (keyof Marks)[], at: number, id?: string): Board {
+function settle(board: Board, name: string, classes: (keyof Marks)[], at: number, id?: string, isOwner = false): Board {
   const marks = { ...board.marks[name] }
   if (id === undefined) for (const c of classes) marks[c] = Math.max(at, marks[c] ?? at)
   const held = Object.fromEntries(Object.entries(board.held).filter(([, h]) =>
-    !(h.name === name && classes.includes(classOf(h.kind)) && h.at <= at && (id === undefined || h.id === id))))
+    !(h.name === name && classes.includes(classOf(h.kind)) && h.at <= at && !(isOwner && isOpening(h, at)) && (id === undefined || h.id === id))))
   return { ...board, held, marks: { ...board.marks, [name]: marks } }
 }
 
@@ -71,16 +77,19 @@ const keep = (board: Board, item: Held): Board =>
 const fromSweep = (board: Board, item: Held): Board =>
   item.at <= (board.marks[item.name]?.[classOf(item.kind)] ?? -1) ? board : keep(board, item)
 
-/** What is open of a session goes to its successor. The old name's transcript still has it, so it is settled there. */
+/** What is open of a session goes to its successor, unless that one holds something of its kind: then it stays, and none is lost.
+ *  The old name's transcript still has what went, so it is settled there. */
 function move(board: Board, from: string, to: string, now: number): Board {
   let out = board
   for (const h of Object.values(board.held).filter(h => h.name === from)) {
+    if (Object.values(out.held).some(o => o.name === to && o.kind === h.kind)) continue
     out = settle(out, from, [classOf(h.kind)], now)
-    out = keep(out, { ...h, name: to, id: '' })
+    out = keep(out, { ...h, name: to, id: '', openedAt: null })
   }
   if (out.lines[from] === undefined) return out
   const { [from]: line, ...lines } = out.lines
-  return { ...out, lines: { ...lines, [to]: line! } }
+  const own = lines[to]
+  return { ...out, lines: own !== undefined && own.at >= line!.at ? lines : { ...lines, [to]: line! } }
 }
 
 export function applyReport(board: Board, text: string, events: Record<string, string>, now: number): Board {
@@ -109,6 +118,7 @@ export function applySweep(board: Board, answer: unknown, now: number): Board {
   let out: Board = {
     ...board,
     sessions,
+    known: [...new Set([...board.known, ...sessions.map(s => s.name)])],
     detached: Array.isArray(sweep.detached) ? (sweep.detached as string[]) : [],
     missed: Array.isArray(sweep.unreadable) ? (sweep.unreadable as number[]) : [],
     sweptAt: now,
@@ -117,7 +127,11 @@ export function applySweep(board: Board, answer: unknown, now: number): Board {
   for (const s of sessions) {
     const only = sessions.filter(other => other.name === s.name).length > 1 ? (s.id ?? '') : undefined
     const id = only ?? ''
-    if (s.ownerAt != null) out = settle(out, s.name, ['question'], s.ownerAt, only)
+    if (s.ownerAt != null) {
+      out = settle(out, s.name, ['question'], s.ownerAt, only, true)
+      const opened = Object.entries(out.held).map(([k, h]) => [k, h.name === s.name && h.openedAt === null ? { ...h, openedAt: s.ownerAt } : h])
+      out = { ...out, held: Object.fromEntries(opened) }
+    }
     const last = s.report
     const isClosing = last?.event === 'POSTED' || last?.event === 'DONE'
     if (last?.at != null && isClosing) out = settle(out, s.name, ['question', 'block'], last.at, only)
@@ -236,6 +250,7 @@ export type View = {
   notices: string[]
   entries: Entry[]
   blocked: Entry[]
+  closed: Entry[]
   lines: string[]
   counts: Record<Counted, number>
   detached: string[]
@@ -272,6 +287,7 @@ export function view(board: Board, now: number): View {
   }
   const needs: Entry[] = []
   const blocked: Entry[] = []
+  const closed: Entry[] = []
 
   // What the sweep alone knows: it is drawn for as long as the sweep shows it.
   const seen = new Map<Listed, Group>()
@@ -288,7 +304,9 @@ export function view(board: Board, now: number): View {
     if (needs.length > before) seen.set(s, 'needs')
   }
 
-  // What is kept here, of a session listed or not.
+  // What is kept here, of a session listed or not. What was asked shortly before the list may be of one that opened while it was read.
+  const isFresh = board.sweptAt !== null && now - board.sweptAt <= SWEEP_STALE_MS
+  const isClosed = (name: string, at: number) => isFresh && isGone(board, name) && at <= board.sweptAt! - SWEEP_STALE_MS
   const unlisted = (name: string) => (board.sweptAt !== null && !byName.has(name) ? { badge: 'not listed' } : {})
   const mark = (name: string, id: string, group: Group) => {
     for (const s of byName.get(name) ?? []) {
@@ -298,6 +316,10 @@ export function view(board: Board, now: number): View {
   }
   for (const [name, line] of Object.entries(board.lines)) {
     if (line.group !== 'NEEDS_YOU') continue
+    if (isClosed(name, line.at)) {
+      closed.push(entry(name, { at: line.at, text: line.text, session: null }))
+      continue
+    }
     const stale = (byName.get(name) ?? []).some(s => (s.updatedAt ?? 0) > line.at)
     needs.push(entry(name, { at: line.at, text: line.text, stale, ...unlisted(name) }))
     mark(name, '', 'needs')
@@ -306,6 +328,10 @@ export function view(board: Board, now: number): View {
   for (const h of held) {
     // Heard by its name and read in one of two sessions with that name: it is one.
     if (h.id === '' && held.some(o => o.id !== '' && o.name === h.name && o.kind === h.kind && o.text === h.text)) continue
+    if (isClosed(h.name, h.at)) {
+      closed.push(entry(h.name, { at: h.at, label: h.label, text: h.text, session: null }))
+      continue
+    }
     const row = entry(h.name, { at: h.at, label: h.label, text: h.text, ...unlisted(h.name) })
     if (h.kind === 'block') blocked.push(row)
     else needs.push(row)
@@ -314,8 +340,10 @@ export function view(board: Board, now: number): View {
 
   const counts = { working: 0, waiting: day?.waiting ?? 0, parked: 0, idle: 0 }
   const groups: Record<string, Group> = {}
-  for (const name of Object.keys(board.lines)) if (!byName.has(name) && board.lines[name]!.group === 'NEEDS_YOU') groups[name] = 'needs'
-  for (const h of held) if (!byName.has(h.name) && groups[h.name] !== 'needs') groups[h.name] = h.kind === 'block' ? 'blocked' : 'needs'
+  for (const [name, line] of Object.entries(board.lines)) {
+    if (!byName.has(name) && line.group === 'NEEDS_YOU' && !isClosed(name, line.at)) groups[name] = 'needs'
+  }
+  for (const h of held) if (!byName.has(h.name) && !isClosed(h.name, h.at) && groups[h.name] !== 'needs') groups[h.name] = h.kind === 'block' ? 'blocked' : 'needs'
   for (const s of board.sessions) {
     let group = seen.get(s)
     if (group === undefined) {
@@ -336,6 +364,7 @@ export function view(board: Board, now: number): View {
   // A day command's list comes first, in its order.
   const entries = day?.isApp ? [...items, ...needs.sort(oldestFirst)] : [...needs, ...items].sort(oldestFirst)
   blocked.sort(oldestFirst)
+  closed.sort(oldestFirst)
 
   const notices: string[] = []
   if (board.sweepError !== null) notices.push(`Sessions could not be read: ${board.sweepError}`)
@@ -352,13 +381,13 @@ export function view(board: Board, now: number): View {
 
   const lines = day?.lines ?? []
   const hasRead = (board.sweptAt !== null || board.sweepError !== null) && (day !== null || board.dayError !== null)
-  const empty = entries.length + lines.length + blocked.length > 0 ? null
+  const empty = entries.length + lines.length + blocked.length + closed.length > 0 ? null
     : !hasRead ? 'Reading...'
     : notices.length > 0 ? 'Nothing listed, but not everything could be read'
     : 'Nothing waits on you'
   const detached = board.detached.filter(n => groups[n] !== 'waiting' && groups[n] !== 'parked')
 
-  return { notices, entries, blocked, lines, counts, detached, empty, groups }
+  return { notices, entries, blocked, closed, lines, counts, detached, empty, groups }
 }
 
 const TAGS: Record<Group, string> = { needs: 'YOU', blocked: 'WAIT', working: 'WORK', waiting: 'WAIT', parked: '', idle: '' }

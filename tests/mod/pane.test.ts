@@ -379,9 +379,9 @@ test('a button that reached the drawing with another scheme opens nothing', asyn
   on('state.get', () => ({
     value: {
       value: {
-        shape: 'board-3',
+        shape: 'board-4',
         value: {
-          held: {}, marks: {}, lines: {}, sessions: [], detached: [], missed: [], sweptAt: null, sweepError: null, dayError: null,
+          held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, dayError: null,
           day: { isApp: true, items: [item], waiting: 0, unread: 0, lines: [], unavailable: [], at: null, notice: null },
         },
       },
@@ -482,6 +482,21 @@ test('blocks are drawn after what waits on the owner, and are not counted', asyn
 
   expect(text.indexOf('a go')).toBeLessThan(text.indexOf('Blocked'))
   expect(text.indexOf('Blocked')).toBeLessThan(text.indexOf('BLOCKED: port'))
+  expect(w.opens.at(-1)!.title).toBe('Waiting on you · 1')
+})
+
+test('what a closed session left open is drawn after the rest, and leaves the count', async ($, on) => {
+  const live = [session('a', { asks: [ask('owner', 'a go', at(5))] }), session('c', { asks: [ask('blocked', 'BLOCKED: port', at(5))] })]
+  const { w, clock } = world(on, 'coordinator', { sweep: swept(...live, session('b', { asks: [ask('owner', 'a colour', at(50))] })) })
+  await start($, clock)
+  expect(w.opens.at(-1)!.title).toBe('Waiting on you · 2')
+  w.sweep = swept(...live)
+  await clock.advance(5 * 60_000)
+
+  const { text } = await screen($)
+  const order = ['a go', 'BLOCKED: port', 'Left open by closed sessions', 'a colour'].map(t => text.indexOf(t))
+  expect(order.every(i => i >= 0)).toBe(true)
+  expect([...order].sort((x, y) => x - y)).toEqual(order)
   expect(w.opens.at(-1)!.title).toBe('Waiting on you · 1')
 })
 

@@ -31,11 +31,12 @@ coordinator's messages and of its own wake. A report quoted inside another text 
 A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; in any other session it does nothing.
 
 - **Coordinator:** a pane "Waiting on you" beside the chat lists what waits on the owner, oldest first, then what is **Blocked** (the
-  coordinator's to clear, not counted in the title), then how many work, wait on others, are parked or are idle. What could not be read is
+  coordinator's to clear, not counted in the title), then what closed sessions left open, not counted either, then how many work, wait on others, are parked or are idle. What could not be read is
   named. A row opens its session's window or its web link; a parked one says how to wake it. `/waiting [refresh]` closes, opens or reads it
   again; the coordinator corrects a row with `set_rows`, and with a `todo_command` it has `add_todo` and `close_todo`.
   Each thing that waits stays until its own event settles it: a question by `POSTED`, `DONE`, the owner writing there or `set_rows`; a block also by
   `UPDATE`; the coordinator's own line only by `set_rows`.
+  A session counts as closed when a list that was read whole no longer has it; `set_rows` with `null` takes its row away.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
   answer>`. A successor started from a handoff brief sends `RESUMED` at the end of its first turn if it sent none, and a report addressed to a
   coordinator that handed off goes to the current one.
