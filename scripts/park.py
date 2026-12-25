@@ -7,8 +7,8 @@
   park.py tell <session> <text>                     a message for a parked session, where the project has no bridge
 
 Exit: 0 done, 1 cannot, 2 wrong call, 4 something of the owner's is open here: nothing was recorded.
-Records are <session id>.json and messages <session id>.messages/*.txt, in parked_folder of the profile or <config>/tmp/parked. The watcher that
-reads both, wakes the session and removes them is a separate part.
+Records are <session id>.json and messages <session id>.messages/*.txt, in parked_folder of the profile or <config>/tmp/coordinator-parked.
+watch.py reads both, wakes the session and removes them.
 """
 import datetime
 import json
@@ -31,6 +31,7 @@ TARGET = {"pr": re.compile(r"[\w.-]+/[\w.-]+#[0-9]+", re.A), "ticket": re.compil
 SINCE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z", re.A)
 UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d", re.A)
 POLL, LIMIT = 2, 20 * 60  # seconds: how often the end of the turn is looked for, and for how long
+UNWATCHED = 10 * 60  # seconds without a pass of the watcher after which there is none
 
 
 class Wrong(Exception):
@@ -91,6 +92,13 @@ def parse(args, now):
         raise Wrong("a change or a ticket needs 'since', the time of the newest thing you read on it")
     got["since"] = got["since"] or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     return got
+
+
+def watched(now):
+    try:
+        return now - (folder() / "watch.alive").stat().st_mtime <= UNWATCHED
+    except OSError:
+        return False
 
 
 def ancestors(pid, procs):
@@ -164,7 +172,8 @@ def make_record(s, procs, pid, p, got, now):
         raise Cannot(f"the settings file this session was opened with is not there, so it would wake without it: {settings}")
     keep = {"PATH", "CLAUDE_CONFIG_DIR", p["worker_marker"], *p["worker_env"], *([prof.SETTINGS] if settings else [])}
     return {"name": s["name"], "sessionId": s["sessionId"], "cwd": s["cwd"], "slot": slot,
-            "flags": ["--settings", settings] if settings else [],  # no model: it wakes on the current one
+            # No model: a plain resume keeps the last one of the conversation, unless worker_env carries ANTHROPIC_MODEL.
+            "flags": ["--settings", settings] if settings else [],
             "env": {k: os.environ[k] for k in sorted(keep) if os.environ.get(k)}, **got,
             "parkedAt": stamp(now)}
 
@@ -198,6 +207,8 @@ def park(args, now):
     write(folder() / f"{s['sessionId']}.json", json.dumps(r, indent=1))
     start_leaving(pid, r["parkedAt"])
     print(f"parked: {s['name']} waits on {', '.join(sweep.waits_on(r))}, since {r['since']}. Its process ends with this turn")
+    if not watched(now):
+        print(f"park: no watcher has passed in {folder()} lately, so nothing will wake it until one runs (scripts/job.py install)")
     return 0
 
 
@@ -265,7 +276,11 @@ def leave(pid, parked_at):
 
 def parked(name):
     """(file, record) of the parked session with exactly that name."""
-    found = [(f, r) for f in sorted(folder().glob("*.json")) if (r := sweep.record(f)) and r.get("name") == name]
+    def named(pattern):
+        return [(f, r) for f in sorted(folder().glob(pattern)) if (r := sweep.record(f)) and r.get("name") == name]
+
+    records = named("*.json")
+    found = records or named("*.waking")  # the claim of a wake under way; a newer park wins over it
     if len(found) != 1:
         raise Cannot(f"{len(found) or 'no'} parked sessions are called {name!r}")
     ok, procs = turns.processes(sweep.run_utc)
@@ -275,6 +290,8 @@ def parked(name):
         s = registered(int(f.stem), procs) if f.stem.isdigit() else None
         if s and s.get("sessionId") == found[0][1].get("sessionId"):
             raise Cannot(f"{name!r} is still up: use SendMessage")
+    if not records:
+        raise Cannot(f"{name!r} is being woken and has not taken a turn yet: try again later")
     return found[0]
 
 
@@ -290,8 +307,11 @@ def related(name, kind, value):
     readable(prof.load(path) if prof.exists(path) else prof.DEFAULTS, [[kind, value]])
     f, r = parked(name)
     if [kind, value] not in r["targets"]:
-        r["targets"].append([kind, value])
-        write(f, json.dumps(r, indent=1))
+        now = sweep.record(f)  # read again: the watcher may have claimed it since
+        if not now or now.get("parkedAt") != r.get("parkedAt"):
+            raise Cannot(f"the record of {name!r} changed meanwhile: try again")
+        now["targets"].append([kind, value])
+        write(f, json.dumps(now, indent=1))
     print(f"{name} also waits on {kind} {value}")
 
 

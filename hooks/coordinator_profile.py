@@ -96,6 +96,8 @@ def load(path):
     if not given["claude_command"]:
         raise ProfileError(f"{path}: 'claude_command' is empty")
     given["worker_env"] = {k: os.path.expanduser(v) for k, v in given.get("worker_env", {}).items()}
+    if given.get("parked_folder") and not given["parked_folder"].startswith(("/", "~")):
+        raise ProfileError(f"{path}: 'parked_folder' must be an absolute path or start with ~, so that every worktree has the same one")
     return {**DEFAULTS, **given}
 
 
@@ -111,7 +113,7 @@ def config():
 
 def records(path, profile):
     """The folder of the park records, one for the account unless the profile names its own."""
-    return pathlib.Path(folder(path, profile["parked_folder"]) or config() / "tmp/parked")
+    return pathlib.Path(folder(path, profile["parked_folder"]) or config() / "tmp/coordinator-parked")
 
 
 def session_name(payload):

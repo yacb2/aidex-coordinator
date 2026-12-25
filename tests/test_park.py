@@ -60,7 +60,7 @@ class Base(unittest.TestCase):
         (folder / "s1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
 
     def record(self, sid="s1"):
-        return park.sweep.record(self.config / f"tmp/parked/{sid}.json")
+        return park.sweep.record(self.config / f"tmp/coordinator-parked/{sid}.json")
 
     def call(self, *args):
         out = io.StringIO()
@@ -112,11 +112,33 @@ class Parking(Base):
             shutil.rmtree(self.config / "tmp", ignore_errors=True)
 
     def test_the_records_have_the_folder_of_the_profile(self):
-        self.profile(parked_folder="lab")
+        self.profile(parked_folder=str(self.project / "lab"))
         with mock.patch.object(park, "still_open", lambda *a: park.log("said while it parks") or ""):
             self.assertEqual(self.call("message")[0], 0)
         self.assertEqual(sorted(f.name for f in (self.project / "lab").iterdir()), ["park.log", "s1.json"])
         self.assertFalse((self.config / "tmp").exists())
+
+    def test_a_folder_that_each_worktree_would_read_as_its_own_is_refused(self):
+        for value in ("lab", "./lab", "../lab"):
+            self.profile(parked_folder=value)
+            code, out = self.call("message")
+            self.assertEqual((code, self.left), (1, []), value)
+            self.assertIn("'parked_folder' must be an absolute path", out)
+        self.profile(parked_folder="~/lab")
+        with mock.patch.dict(os.environ, {"HOME": str(self.tmp)}):
+            self.assertEqual(self.call("message")[0], 0)
+        self.assertTrue((self.tmp / "lab/s1.json").is_file())
+
+    def test_it_says_when_no_watcher_passes_there(self):
+        alive = self.config / "tmp/coordinator-parked/watch.alive"
+        for age, warned in ((None, True), (600, False), (601, True), (0, False)):
+            with self.subTest(age=age):
+                if age is not None:
+                    alive.parent.mkdir(parents=True, exist_ok=True)
+                    alive.touch()
+                    os.utime(alive, (NOW - age, NOW - age))
+                code, out = self.call("message")
+                self.assertEqual((code, "nothing will wake it" in out), (0, warned), out)
 
     def test_a_ticket_that_nothing_reads_is_refused(self):
         self.profile(ticket_command=[])
@@ -170,7 +192,7 @@ class Parking(Base):
         code, out = check("echo tracker down; exit 3")
         self.assertEqual(code, 0)
         self.assertIn("tracker down", out)
-        self.assertIn("not looked at", (self.config / "tmp/parked/park.log").read_text())
+        self.assertIn("not looked at", (self.config / "tmp/coordinator-parked/park.log").read_text())
         self.assertEqual(self.call("message")[0], 0, "no targets, nothing to check")
 
     def test_who_cannot_park(self):
@@ -373,6 +395,29 @@ class Parked(Base):
         with mock.patch.object(park.turns, "processes", lambda run: (False, {})):
             self.assertEqual(self.call("tell", "AC-12 form", "x")[0], 1)
         self.assertFalse((park.folder() / "p1.messages").exists())
+
+    def test_one_that_is_waking_is_not_said_to_be_gone(self):
+        (park.folder() / "p1.json").rename(park.folder() / "p1.waking")
+        for args in (("tell", "AC-12 form", "x"), ("related", "AC-12 form", "pr", "acme/shop#4")):
+            code, out = self.call(*args)
+            self.assertEqual(code, 1)
+            self.assertIn("is being woken", out)
+        self.assertFalse((park.folder() / "p1.messages").exists())
+        park.write(park.folder() / "p1.json", json.dumps({"name": "AC-12 form", "sessionId": "p1", "targets": []}))
+        self.assertEqual(self.call("related", "AC-12 form", "pr", "acme/shop#4")[0], 0)
+        self.assertEqual(self.record("p1")["targets"], [["pr", "acme/shop#4"]], "a newer park wins over the old claim")
+
+    def test_a_target_is_not_added_to_a_record_that_was_claimed_meanwhile(self):
+        real = park.parked
+
+        def claimed(name):
+            found = real(name)
+            (park.folder() / "p1.json").rename(park.folder() / "p1.waking")
+            return found
+        with mock.patch.object(park, "parked", claimed):
+            code, out = self.call("related", "AC-12 form", "pr", "acme/shop#4")
+        self.assertEqual((code, (park.folder() / "p1.json").exists()), (1, False))
+        self.assertIn("try again", out)
 
     def test_two_with_one_name(self):
         park.write(park.folder() / "p2.json", json.dumps({"name": "AC-12 form", "sessionId": "p2", "targets": []}))
