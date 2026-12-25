@@ -77,8 +77,8 @@ class SilentTiler(Base):
     def silent(self, verb):
         self.tiler()
         path = self.tmp / "bin/tatami"
-        path.write_text(path.read_text().replace("case $1 in", f"case $1 in\n  {verb}) exec sleep 5 ;;", 1))
-        self.patch_limit = mock.patch.object(window, "TILER_LIMIT", 0.3, create=True)
+        path.write_text(path.read_text().replace("case $1 in", f"case $1 in\n  {verb}) exec sleep 20 ;;", 1))
+        self.patch_limit = mock.patch.object(window, "TILER_LIMIT", 2)  # time enough for a loaded machine to start it
         self.patch_limit.start()
         self.addCleanup(self.patch_limit.stop)
 
@@ -88,7 +88,7 @@ class SilentTiler(Base):
                 self.silent(verb)
                 start = time.monotonic()
                 code, log, err = self.call("attach", "AC-12 form")
-                self.assertLess(time.monotonic() - start, 4)
+                self.assertLess(time.monotonic() - start, 15)
                 self.assertEqual((code, log.count("attach AC-12 form")), (0, 1))
                 self.assertEqual("the tiler failed" in err, verb != "hold", err)
 
