@@ -145,6 +145,17 @@ const refreshSessions = ($: EngineInterface) => once('sessions', () => readSessi
 const refreshDay = ($: EngineInterface) => once('day', () => readDay($))
 const tick = (key: string, work: () => Promise<void>) => (running[key] === undefined ? once(key, work) : undefined)
 
+/** Work that nobody waits for. It may outlive the session or a reload of the plugin, and then every call on `$` is refused, the log too. */
+async function apart($: EngineInterface, work: Promise<unknown> | undefined) {
+  try {
+    await work
+  } catch (error) {
+    try {
+      await $.ui.log(`aidex-coordinator: ${why(error)}`)
+    } catch {}
+  }
+}
+
 async function checkTodos($: EngineInterface) {
   const out = await panel($, ['todo', 'check'], 300_000)
   if (out.error !== undefined) $.ui.log(`aidex-coordinator: to-do check failed: ${out.error}`)
@@ -207,14 +218,14 @@ async function openPane($: EngineInterface, self: Who) {
     })
   }
   void $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
-  $.clock.every(SESSIONS_MS, () => void tick('sessions', () => readSessions($)))
+  $.clock.every(SESSIONS_MS, () => void apart($, tick('sessions', () => readSessions($))))
   $.clock.every(DAY_MS, () => {
-    void tick('day', () => readDay($))
-    if (self.todo) void tick('todo', () => checkTodos($))
+    void apart($, tick('day', () => readDay($)))
+    if (self.todo) void apart($, tick('todo', () => checkTodos($)))
   })
-  void refreshSessions($)
-  void refreshDay($)
-  if (self.todo) void once('todo', () => checkTodos($))
+  void apart($, refreshSessions($))
+  void apart($, refreshDay($))
+  if (self.todo) void apart($, once('todo', () => checkTodos($)))
 }
 
 /** The only place that opens an address, and only a web one. */
@@ -356,7 +367,7 @@ export const register: Register = on => {
           void owe()
         })
       } else debt = null
-      void identify($).then(self => (self?.kind === 'coordinator' ? refreshSessions($) : undefined))
+      void apart($, identify($).then(self => (self?.kind === 'coordinator' ? refreshSessions($) : undefined)))
     }
     return next(e)
   })
