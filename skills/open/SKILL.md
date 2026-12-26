@@ -15,7 +15,8 @@ One worker, one ticket, review or task. Work that needs a page, a second round o
    at its source; the prompt says what it is today, not what somebody remembered.
 2. **Name.** The ticket or change first, as it is written, then two or three words: `AC-12 login form`, `review shop#40`. The ticket is
    the one its branch will carry, never the parent. A session is never renamed.
-3. **Prompt.** Copy `${CLAUDE_PLUGIN_ROOT}/skills/open/worker-prompt.md` to a temporary file and fill every step, keeping its number and bold label; delete none. The worker
+3. **Prompt.** Copy the template to a temporary file: `.context/profiles/coordinator/worker-prompt.md` when the project has its own, else
+   `${CLAUDE_PLUGIN_ROOT}/skills/open/worker-prompt.md`. Then fill every step, keeping its number and bold label; delete none. The worker
    knows nothing of this conversation: say who the people are, give paths and links whole, and put the limits the owner gave word for
    word. Leave `{{SIBLINGS}}` as it is, the script fills it.
 4. **Open.**

@@ -8,6 +8,7 @@ import subprocess
 
 LIMIT = 9500
 SETTINGS = "AIDEX_COORDINATOR_SETTINGS"  # the settings file a worker was opened with, so that park can record it
+PROJECT = "AIDEX_COORDINATOR_PROJECT"  # for a worker opened in a folder with no profile: the project whose profile it uses
 DEFAULTS = {
     "coordinator": "coordinator",
     "peer": "",
@@ -47,7 +48,9 @@ class ProfileError(Exception):
 
 def path_of(payload):
     project = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
-    return pathlib.Path(project) / ".context/profiles/coordinator.json"
+    path = pathlib.Path(project) / ".context/profiles/coordinator.json"
+    given = os.environ.get(PROJECT)
+    return pathlib.Path(given) / ".context/profiles/coordinator.json" if given and not exists(path) else path
 
 
 def exists(path):

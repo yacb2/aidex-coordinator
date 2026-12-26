@@ -171,7 +171,7 @@ def make_record(s, procs, pid, p, got, now):
     settings = os.environ.get(prof.SETTINGS, "")  # not from ps: there the words of the prompt look like options
     if settings and not (os.path.isabs(settings) and os.path.isfile(settings)):
         raise Cannot(f"the settings file this session was opened with is not there, so it would wake without it: {settings}")
-    keep = {"PATH", "CLAUDE_CONFIG_DIR", p["worker_marker"], *p["worker_env"], *([prof.SETTINGS] if settings else [])}
+    keep = {"PATH", "CLAUDE_CONFIG_DIR", p["worker_marker"], prof.PROJECT, *p["worker_env"], *([prof.SETTINGS] if settings else [])}
     return {"name": s["name"], "sessionId": s["sessionId"], "cwd": s["cwd"], "slot": slot,
             # No model: a plain resume keeps the last one of the conversation, unless worker_env carries ANTHROPIC_MODEL.
             "flags": ["--settings", settings] if settings else [],

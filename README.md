@@ -75,6 +75,10 @@ prints `{"messages": [...]}` and marks nothing read.
 
 One file per project: `<project>/.context/profiles/coordinator.json`. Every field is optional.
 
+A worker may be opened in a folder that has no profile, such as another repository: `open` gives it the project of its coordinator in
+`AIDEX_COORDINATOR_PROJECT`. The plugin has to be loaded there too: enabled for the user, or by the file of
+`launch_settings`; and the folder has to be under `project_roots`, or the pane and the sweep do not list it.
+
 What differs on one computer goes beside it in `coordinator.local.json`, which git should ignore. Each field there replaces the whole field of the
 shared file, a list or an object too; an empty value switches it off, except for `coordinator`, `worker_marker` and `claude_command`, which cannot
 be empty. Write its paths absolute or from `~`: a git worktree uses the file of its main checkout (not a worktree of a submodule or of a
@@ -118,7 +122,8 @@ In the fields that name a folder or a file, `~` is expanded and a relative path 
 of a word of a command is expanded too, and the command runs in the project folder.
 
 The folder `coordinator/` beside that file holds the project's own texts, all optional: `core-extra.md` (coordinator),
-`worker-extra.md`, `session.md`, and `events/<kind>/<EVENT>.md`, added after the plugin's. In all of them, and in the plugin's texts, `{{coordinator}}`, `{{peer}}` and `{{owner}}` are replaced.
+`worker-extra.md`, `session.md`, and `events/<kind>/<EVENT>.md`, added after the plugin's; and `worker-prompt.md`, which takes the place of the
+plugin's template of a first prompt (its steps, numbered from 2, are those that `open` asks for). In all of them but the template, and in the plugin's texts, `{{coordinator}}`, `{{peer}}` and `{{owner}}` are replaced.
 
 A profile can name a command that runs at session start: enable the plugin only in projects you trust, as with project hooks.
 

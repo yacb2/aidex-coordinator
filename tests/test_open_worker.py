@@ -121,6 +121,46 @@ class Prompt(Base):
         self.assertIn("cannot be read", out.getvalue())
 
 
+class OwnTemplate(Base):
+    own = "<name>\n\n2. **Outcome:** what is true at the end.\n3. **Related:** the others.\n{{SIBLINGS}}\n4. **Done when:** how it is checked.\n"
+
+    def setUp(self):
+        super().setUp()
+        (self.tmp / ".context/profiles/coordinator").mkdir()
+        (self.tmp / ".context/profiles/coordinator/worker-prompt.md").write_text(self.own)
+
+    def text(self, **change):
+        steps = {"s2": "2. **Outcome:** it logs in", "s3": "3. **Related:** none", "s4": "4. **Done when:** the test passes", **change}
+        return "\n".join([NAME, "", *(s for s in steps.values() if s)]) + "\n"
+
+    def test_the_steps_are_those_of_the_project(self):
+        self.assertEqual(self.open(text=self.text())[0], 0, self.open(text=self.text())[2])
+        self.refused("no step 4.", text=self.text(s4=None))
+        self.refused("empty step 2", text=self.text(s2="2. **Outcome:**"))
+        self.refused("step 4 as it is in the template", text=self.text(s4="4. **Done when:** how it is checked."))
+        self.assertEqual(self.open(text=self.text(s3="3. **Related:** the others.\n{{SIBLINGS}}"))[0], 0)
+
+    def test_one_without_steps_opens_nothing(self):
+        for text in ("", "<name>\n", "<name>\nsay what you want\n"):
+            (self.tmp / ".context/profiles/coordinator/worker-prompt.md").write_text(text)
+            self.refused("has no steps", text=self.text())
+
+    def test_one_with_a_step_that_would_not_be_asked_for_opens_nothing(self):
+        for label, text in [("from 1", "<n>\n1. **A:** a\n2. **B:** b"), ("a gap", "<n>\n2. **A:** a\n4. **B:** b\n5. **C:** c"),
+                            ("no label", "<n>\n2. **A:** a\n3. B: b\n4. **C:** c"), ("an open fence", "<n>\n2. **A:** a\n```\n3. **B:** b")]:
+            with self.subTest(label):
+                (self.tmp / ".context/profiles/coordinator/worker-prompt.md").write_text(text + "\n")
+                self.refused("are not steps in order", text=self.text())
+
+    def test_one_that_cannot_be_read_opens_nothing(self):
+        own = self.tmp / ".context/profiles/coordinator/worker-prompt.md"
+        own.write_bytes(b"<n>\n2. **A:** caf\xe9\n")
+        self.refused("cannot be read", text=self.text())
+        own.unlink()
+        own.symlink_to(self.tmp / "nowhere")
+        self.refused("cannot be read", text=self.text())
+
+
 class Name(Base):
     def test_a_name_in_use_is_refused(self):
         self.sessions = [session(NAME, "parked")]
@@ -216,11 +256,20 @@ class Launch(Base):
     def test_environment_and_folder(self):
         (self.tmp / "web/.context").mkdir(parents=True)
         self.profile(worker_marker="ACME_WORKER", worker_env={"TRACE": "a b=c", "ACME_WORKER": "ignored"})
-        self.refused("no profile", "--folder", "web")
+        argv = self.open("--folder", "web")[1]  # no profile there: the worker is told whose it uses
+        self.assertEqual(argv[:7], ["--env", "TRACE=a b=c", "--env", "ACME_WORKER=hub", "--env", f"AIDEX_COORDINATOR_PROJECT={self.tmp}", str(self.tmp / "web")])
         shutil.copytree(self.tmp / ".context/profiles", self.tmp / "web/.context/profiles")
         argv = self.open("--folder", "web")[1]
         self.assertEqual(argv[:5], ["--env", "TRACE=a b=c", "--env", "ACME_WORKER=hub", str(self.tmp / "web")])
         self.refused("folder is not there", "--folder", "nope")
+
+    def test_the_project_is_lent_by_its_whole_path(self):
+        (self.tmp / "web").mkdir()
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.tmp)
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": "."}):
+            self.assertIn(f"AIDEX_COORDINATOR_PROJECT={self.tmp}", self.open("--folder", "web")[1])
 
     def test_a_home_path_of_the_profile_is_expanded(self):
         path = self.tmp / ".context/profiles/coordinator.json"

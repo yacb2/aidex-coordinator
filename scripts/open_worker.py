@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """open_worker.py <name> --prompt-file <file> [--folder <dir>] [--settings <file>] [--work <reference>]... [--dry-run]
 
-Opens a worker from a first prompt written on the ten steps of skills/open/worker-prompt.md. Refuses, opening nothing: a first line
+Opens a worker from a first prompt written on the steps of skills/open/worker-prompt.md, or of worker-prompt.md in the project's own
+folder of texts. A worker in a folder with no profile gets this project's, by a variable. Refuses, opening nothing: a first line
 that is not the name, a step missing, empty or as in the template, a name in use, {{SIBLINGS}} with no reference to look for.
 {{SIBLINGS}} becomes the output of the profile's related_command, or the sessions that name the same work. The settings file comes from the name, by
 launch_settings. With no window_commands in the profile it prints the command for the owner to type.
@@ -21,13 +22,12 @@ import coordinator_profile as prof  # noqa: E402
 import turns  # noqa: E402
 import window  # noqa: E402
 
-STEPS = 10
-SIBLINGS_STEP = 5
 PLACEHOLDER = "{{SIBLINGS}}"
 FIRST, LAST = 15, 5  # lines of the related work kept in a prompt; the last ones may say what could not be read
 TEMPLATE = HERE.parent / "skills/open/worker-prompt.md"
 # The bold label is what tells a step from an item of a numbered list inside one.
 STEP = re.compile(r"(?:#{1,6}\s+)?(\d+)\.\s+(?=\*\*)")
+NUMBERED = re.compile(r"^(?:#{1,6}\s+)?\d+[.)]\s", re.M)
 LABEL = re.compile(r"\*\*[^*\n]*:\*\*|\*\*[^*\n]+\*\*:")
 REFERENCE = re.compile(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+", re.A)
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
@@ -37,8 +37,8 @@ class Refused(Exception):
     pass
 
 
-def split_steps(text):
-    """{number: its lines without the label}. The first line stands for step 1; each other step starts a line with its number and
+def split_steps(text, most=float("inf")):
+    """{number: its lines without the label}, up to that many. The first line stands for step 1; each other step starts a line with its number and
     a bold label, in order, outside fences."""
     lines = text.split("\n")
     bodies, fenced = {1: [lines[0]]}, False
@@ -46,19 +46,35 @@ def split_steps(text):
         if line.lstrip().startswith(("```", "~~~")):
             fenced = not fenced
         m = None if fenced else STEP.match(line)
-        if m and int(m[1]) == len(bodies) + 1 <= STEPS:
+        if m and int(m[1]) == len(bodies) + 1 <= most:
             bodies[len(bodies) + 1] = [LABEL.sub("", line[m.end():], count=1)]
         else:
             bodies[len(bodies)].append(line)
     return bodies
 
 
-def check_prompt(name, text):
+def template_of(path):
+    """The steps of the project's own template when it has one, else of the plugin's."""
+    own = path.with_suffix("") / "worker-prompt.md"
+    source = own if prof.exists(own) else TEMPLATE
+    try:
+        text = source.read_text()
+    except (OSError, ValueError) as e:
+        raise Refused(f"the template cannot be read: {source}: {e}")
+    steps, numbered = split_steps(text), NUMBERED.findall(text)
+    if len(steps) < 2 and not numbered:
+        raise Refused(f"the template has no steps, lines as '2. **Label:** text': {source}")
+    if len(steps) - 1 != len(numbered):  # one that is not taken for a step would never be asked for
+        raise Refused(f"the numbered lines of the template are not steps in order, '2. **Label:** text', '3. **Label:** text'...: {source}")
+    return steps
+
+
+def check_prompt(name, text, template):
     first = text.split("\n")[0]
     if first != name:
         raise Refused(f"the first line of the prompt must be the name alone: {name!r}, not {first!r}")
-    bodies, template = split_steps(text), split_steps(TEMPLATE.read_text())
-    if len(bodies) < STEPS:
+    bodies = split_steps(text, len(template))
+    if len(bodies) < len(template):
         n = len(bodies) + 1
         raise Refused(f"the prompt has no step {n}. after step {n - 1}.: a step starts a line, as in '{n}. **Label:** text'")
 
@@ -68,7 +84,7 @@ def check_prompt(name, text):
     empty = [str(n) for n, body in bodies.items() if not bare(body)]
     if empty:
         raise Refused(f"empty step {', '.join(empty)}")
-    same = [str(n) for n, body in bodies.items() if n != SIBLINGS_STEP and bare(body) == bare(template[n])]
+    same = [str(n) for n, body in bodies.items() if PLACEHOLDER not in "".join(template[n]) and bare(body) == bare(template[n])]
     if same:
         raise Refused(f"step {', '.join(same)} as it is in the template: write what holds for this worker")
 
@@ -114,7 +130,7 @@ def plan(args):
         text = pathlib.Path(args.prompt_file).read_text().strip("\n")
     except (OSError, ValueError) as e:
         raise Refused(f"the prompt file cannot be read: {e}")
-    check_prompt(args.name, text)
+    check_prompt(args.name, text, template_of(path))
     if prof.kind(p, args.name) == "coordinator":
         raise Refused(f"{args.name!r} is the name of the coordinator")
     found = window.look("sweep.py")
@@ -140,10 +156,9 @@ def plan(args):
     folder = prof.folder(path, args.folder or ".")
     if not os.path.isdir(folder):
         raise Refused(f"the folder is not there: {folder}")
-    if not prof.exists(pathlib.Path(folder) / ".context/profiles/coordinator.json"):
-        raise Refused(f"the folder has no profile, so the worker would start without its rules: {folder}")
+    lent = {} if prof.exists(pathlib.Path(folder) / ".context/profiles/coordinator.json") else {prof.PROJECT: os.path.abspath(project)}
     argv = []
-    env = {**p["worker_env"], p["worker_marker"]: p["coordinator"], **({prof.SETTINGS: settings} if settings else {})}
+    env = {**p["worker_env"], p["worker_marker"]: p["coordinator"], **({prof.SETTINGS: settings} if settings else {}), **lent}
     for key, value in env.items():
         argv += ["--env", f"{key}={value}"]
     return p, [*argv, *(["--settings", settings] if settings else []), folder, args.name, text], found["sessions"]

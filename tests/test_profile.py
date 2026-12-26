@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
@@ -79,6 +80,20 @@ class Local(unittest.TestCase):
                 self.assertEqual(self.load(link)["tiler_space"], space)
             self.write(wt, LOCAL, tiler_space="mine")  # one file for the computer, not one for each worktree
             self.assertEqual(self.load(wt)["tiler_space"], "work")
+
+    def test_the_project_of_a_session_in_a_folder_without_a_profile(self):
+        bare, own = self.tmp / "bare", self.tmp / "own"
+        bare.mkdir()
+        self.write(own, SHARED)
+        given = {"AIDEX_COORDINATOR_PROJECT": str(self.main)}
+        for folder, env, want in [(bare, given, self.main), (own, given, own), (bare, {}, bare), (bare, {"AIDEX_COORDINATOR_PROJECT": ""}, bare)]:
+            for by in ("variable", "cwd"):
+                with self.subTest(folder=folder.name, env=env, by=by), mock.patch.dict(os.environ, env):
+                    for key in {"CLAUDE_PROJECT_DIR", "AIDEX_COORDINATOR_PROJECT"} - set(env):
+                        os.environ.pop(key, None)
+                    if by == "variable":
+                        os.environ["CLAUDE_PROJECT_DIR"] = str(folder)
+                    self.assertEqual(prof.path_of({"cwd": str(folder)}), want / SHARED)
 
     def test_a_submodule_or_an_unknown_git_file_reads_its_own(self):
         self.write(self.main, LOCAL, tiler_space="work")

@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
         self.project, self.config = self.tmp / "acme", self.tmp / "config"
         (self.project / ".context/profiles").mkdir(parents=True)
         (self.config / "sessions").mkdir(parents=True)
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "AIDEX_COORDINATOR_PROJECT")}
         self.left = []
         for p in (mock.patch.dict(os.environ, {**env, "CLAUDE_CONFIG_DIR": str(self.config), "ACME_WORKER": "hub", "SECRET": "x"}, clear=True),
                   mock.patch.object(park, "start_leaving", lambda *a: self.left.append(a))):
@@ -94,6 +94,18 @@ class Parking(Base):
             "targets": [["pr", "acme/shop.web#40"], ["ticket", "AC-12"]], "until": ["2030-01-02T09:30"], "files": ["/x/y z"],
             "since": "2026-12-24T11:00:00Z", "parkedAt": "2026-12-24T12:00:00.000Z"})
         self.assertIn("waits on pr acme/shop.web#40, ticket AC-12, until 2030-01-02T09:30, file /x/y z, a message", out)
+
+    def test_a_session_in_a_folder_without_a_profile_parks_with_the_one_it_was_given(self):
+        hub = self.tmp / "hub"
+        (self.project / ".context").rename(hub.parent / "moved")
+        hub.mkdir()
+        (self.tmp / "moved").rename(hub / ".context")
+        self.assertEqual(self.call("message")[0], 1)
+        with mock.patch.dict(os.environ, {"AIDEX_COORDINATOR_PROJECT": str(hub)}):
+            code, out = self.call("message")
+        self.assertEqual(code, 0, out)
+        r = self.record()
+        self.assertEqual((r["project"], r["cwd"], r["env"]["AIDEX_COORDINATOR_PROJECT"]), (str(hub), str(self.project), str(hub)))
 
     def test_the_settings_come_from_the_launch_and_never_from_the_command_line(self):
         settings = self.tmp / "a b.json"
