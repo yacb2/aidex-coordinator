@@ -183,6 +183,10 @@ class Sources(Base):
     def test_the_tracker(self):
         self.profile(tracker_command=["printf", "AC-1 answer Robin\\n\\n AC-2 decide \\n"])
         self.assertEqual(self.out(), ["Waits on you: 2", "- tracker: \"AC-1 answer Robin\"", "- tracker: \"AC-2 decide\""])
+        # A line may start with its time, and a tab.
+        self.profile(tracker_command=["printf", "2026-01-05T10:00:00.500Z\\tAC-1 answer\\nyesterday\\tAC-2\\n2026-99-05T10:00:00Z\\tAC-3\\n"])
+        rows = json.loads("\n".join(self.out("--json")))["groups"]["owner"]
+        self.assertEqual([(r["at"], r["text"]) for r in rows], [(1767607200500, '"AC-1 answer"'), (None, '"yesterday\\tAC-2"'), (None, '"2026-99-05T10:00:00Z\\tAC-3"')])
         self.profile(tracker_command=["sh", "-c", "echo down >&2; exit 1"])
         self.assertIn("not looked at: the tracker: down", self.out())
         self.profile(tracker_command=["sh", "-c", "printf 'caf\\351\\n'; pwd; echo half >&2"])

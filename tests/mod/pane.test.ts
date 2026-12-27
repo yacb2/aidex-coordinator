@@ -12,7 +12,7 @@ const command = ($: Engine, args: string) => {
 const panel = (runs: string[][], verb: string, arg?: string) =>
   runs.filter(a => a[3] === verb && (arg === undefined || a[4] === arg))
 
-test('a coordinator gets the pane: what waits on the owner, oldest first, then counts', async ($, on) => {
+test('a coordinator gets the pane: what waits on the owner, by section, then counts', async ($, on) => {
   const { w, clock } = world(on, 'coordinator', {
     sweep: swept(
       session('shop#40', { asks: [ask('owner', 'NEEDS-OWNER: a go', at(5))] }),
@@ -29,7 +29,7 @@ test('a coordinator gets the pane: what waits on the owner, oldest first, then c
   expect(w.commands).toEqual(['waiting'])
   expect(w.tools).toEqual(['set_rows'])
   const { text } = await screen($)
-  const order = ['AC-12', 'shop#7', 'shop#40'].map(n => text.indexOf(n))
+  const order = ['shop#40', 'AC-12', 'shop#7'].map(n => text.indexOf(n))
   expect(order.every(i => i >= 0)).toBe(true)
   expect([...order].sort((a, b) => a - b)).toEqual(order)
   expect(text).toContain('working 1 · waiting on others 1 · parked 1 · idle 1')
@@ -152,7 +152,8 @@ test('a report that arrives is shown at once, in the words of the project', asyn
   await $.session.receive(report('shop#40', '[shop#40] NEEDS-ROBIN: push of the fix'))
 
   const { text } = await screen($)
-  expect(text).toContain('NEEDS-ROBIN  push of the fix')
+  expect(text).toContain('push of the fix')
+  expect(text).toContain('YOUR DECISION  1')
   expect(w.runs.length).toBe(before)
   expect(w.opens.at(-1)!.title).toBe('Waiting on you · 1')
 })
@@ -297,7 +298,7 @@ test("a day command's classes are drawn in its order, and an old one says so", a
   const { text } = await screen($)
 
   expect(text).toContain('The day list is 25 min old')
-  expect(text.indexOf('No rush')).toBeLessThan(text.indexOf('blocks'))
+  expect(text.indexOf('NO RUSH')).toBeLessThan(text.indexOf('BLOCKS'))
   expect(text.indexOf('file the note')).toBeLessThan(text.indexOf('sign the page'))
   expect(text).not.toContain('named above')
   expect(text).toContain('not named')
@@ -403,6 +404,15 @@ test('two rows with one address are both drawn', async ($, on) => {
   expect(new Set((await screen($)).buttons.map(b => b.key)).size).toBe(2)
 })
 
+test('every button has a key of its own, whatever its section', async ($, on) => {
+  const app = { classes: ['x', 'y'].map(id => ({ id, rows: [{ text: id, session: 'a' }] })) }
+  const { clock } = world(on, 'coordinator', { sweep: swept(session('a', { asks: [ask('owner', 'a go', at(5))] })), day: { app } })
+  await start($, clock)
+  const keys = (await screen($)).buttons.map(b => b.key)
+
+  expect([keys.length, new Set(keys).size]).toEqual([3, 3])
+})
+
 test('what an app reports as not counted is a notice', async ($, on) => {
   const { clock } = world(on, 'coordinator', { day: { app: { classes: [], count: null, line: 'the sweep is down' } } })
   await start($, clock)
@@ -480,8 +490,8 @@ test('blocks are drawn after what waits on the owner, and are not counted', asyn
   await start($, clock)
   const { text } = await screen($)
 
-  expect(text.indexOf('a go')).toBeLessThan(text.indexOf('Blocked'))
-  expect(text.indexOf('Blocked')).toBeLessThan(text.indexOf('BLOCKED: port'))
+  expect(text.indexOf('a go')).toBeLessThan(text.indexOf('BLOCKED  1'))
+  expect(text.indexOf('BLOCKED  1')).toBeLessThan(text.indexOf('BLOCKED: port'))
   expect(w.opens.at(-1)!.title).toBe('Waiting on you · 1')
 })
 
@@ -494,7 +504,7 @@ test('what a closed session left open is drawn after the rest, and leaves the co
   await clock.advance(5 * 60_000)
 
   const { text } = await screen($)
-  const order = ['a go', 'BLOCKED: port', 'Left open by closed sessions', 'a colour'].map(t => text.indexOf(t))
+  const order = ['a go', 'BLOCKED: port', 'LEFT OPEN BY CLOSED SESSIONS', 'a colour'].map(t => text.indexOf(t))
   expect(order.every(i => i >= 0)).toBe(true)
   expect([...order].sort((x, y) => x - y)).toEqual(order)
   expect(w.opens.at(-1)!.title).toBe('Waiting on you · 1')
@@ -515,7 +525,7 @@ test('a parked row has no window: pressing it says how to wake it', async ($, on
   const { w, clock } = world(on, 'coordinator', { sweep: swept(...rows) })
   await start($, clock)
   const { ui, text } = await screen($)
-  expect(text).toContain('PARK ERROR  no such change')
+  expect(text).toContain('Park error: no such change')
   await ui.press({ key: 'open:acme web' })
   await ui.press({ key: 'open:it\'s "$x"' })
 

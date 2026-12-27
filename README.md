@@ -30,12 +30,14 @@ coordinator's messages and of its own wake. A report quoted inside another text 
 
 A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; in any other session it does nothing.
 
-- **Coordinator:** a pane "Waiting on you" beside the chat lists what waits on the owner, oldest first, then what is **Blocked** (the
+- **Coordinator:** a pane "Waiting on you" beside the chat lists what waits on the owner, one row for each session, in sections with a colour each (your decision, page to read,
+  pull request, note; with a `day_command`, its own classes first), oldest first in each, then what is **Blocked** (the
   coordinator's to clear, not counted in the title), then what closed sessions left open, not counted either, then how many work, wait on others, are parked or are idle. What could not be read is
   named. A row opens its session's window or its web link; a parked one says how to wake it. `/waiting [refresh]` closes, opens or reads it
   again; the coordinator corrects a row with `set_rows`, and with a `todo_command` it has `add_todo` and `close_todo`.
   Each thing that waits stays until its own event settles it: a question by `POSTED`, `DONE`, the owner writing there or `set_rows`; a block also by
-  `UPDATE`; the coordinator's own line only by `set_rows`.
+  `UPDATE`; the coordinator's own line by `set_rows` or the owner writing there. That line is the text of the row of its session: what the session asked
+  before it is not drawn, and what it asks later is drawn under it.
   A session counts as closed when a list that was read whole no longer has it; `set_rows` with `null` takes its row away.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
   answer>`. A successor started from a handoff brief sends `RESUMED` at the end of its first turn if it sent none, and a report addressed to a
@@ -109,7 +111,7 @@ repository whose `.git` is elsewhere, which use their own). `job.py status` says
 | `park_check` | `[]` | command that tells whether the owner has a pending step on the targets of a park, given as `pr <owner/repo>#<n>` and `ticket <KEY>-<n>`: exit 4 and its text refuse the park, 0 lets it, anything else is said and lets it |
 | `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails. The pane draws JSON with `at` and `classes` (`[{id, label, rows: [{text, session, url, since, minutes, note}]}]`) in its order; plain text is shown as it is |
 | `code_owners` | `[]` | GitHub accounts and organizations whose open changes `day` looks at, with `gh` |
-| `tracker_command` | `[]` | command that prints one line for each thing of the tracker that waits on the owner |
+| `tracker_command` | `[]` | command that prints one line for each thing of the tracker that waits on the owner. A line may start with its UTC time (`2026-01-05T10:00:00Z`) and a tab, and one that then starts with `<session name>: ` is drawn in the row of that session |
 | `ticket_command` | `[]` | command that reads tickets for the watcher, called with `<KEY>-<n>... since <UTC time>Z`; prints one line per event, tab separated: kind (`state`, `issue_comment`), key, author, text, ticket, UTC time. It leaves out what the running account or a bot wrote, and always prints the `state` line. Exit 0 when it read everything, else 1. Without it, a session cannot park on a ticket |
 | `parked_folder` | `""` | folder of the records of parked sessions, an absolute path or one that starts with `~`; without it, `tmp/coordinator-parked` in Claude Code's folder, one for the account |
 | `other_parked_folders` | `[]` | folders with the park records of another system, absolute or from `~`: the sweep lists those sessions, and nothing here wakes or changes them |

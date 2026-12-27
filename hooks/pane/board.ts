@@ -1,11 +1,13 @@
 // What the pane holds and what it shows of it. No call on `$` here.
 import type { Board, DayView, Held, Item, Line, LineGroup, Listed, Marks } from '../../types'
-import { clean, webHref } from './text'
+import { clean, shorten, webHref } from './text'
 
 export const EMPTY: Board = {
   held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, day: null, dayError: null,
 }
 export const LINE_GROUPS: LineGroup[] = ['NEEDS_YOU', 'WORKING', 'WAITING_ON_OTHERS', 'IDLE', 'PARKED']
+
+const said = (text: unknown) => clean(typeof text === 'string' ? shorten(text) : text)
 
 const DAY_STALE_MS = 10 * 60_000
 const SWEEP_STALE_MS = 2 * 60_000
@@ -33,7 +35,7 @@ function reportsIn(text: string, events: Record<string, string>) {
       const m = REPORT.exec(line)
       const written = m?.[2]!.replace(/ /g, '-')
       if (!m || written === undefined || !(written in events)) return []
-      return [{ name: (from || m[1]!).trim(), written, event: events[written]!, body: m[3]! }]
+      return [{ name: (from || m[1]!).trim(), event: events[written]!, body: m[3]! }]
     })
   })
 }
@@ -51,15 +53,17 @@ const isGone = (board: Board, name: string): boolean =>
   board.sweepError === null && board.missed.length === 0 && board.known.includes(name) && !board.sessions.some(s => s.name === name)
 
 // The pane is a union of items, and each goes only by its own settling:
-//   line of NEEDS_YOU    a later set_rows for that session
+//   line of NEEDS_YOU    the owner writing there, a later set_rows for that session
 //   question, per kind   POSTED, DONE, the owner writing there, a later set_rows other than NEEDS_YOU
 //   block                UPDATE, POSTED, DONE, a later set_rows other than NEEDS_YOU
+//   note of the tracker  as a question; a handoff moves none
 //   maybe                any later set_rows, the owner writing there, a newer list of the day app that names the session
 //   dialog, park error   the sweep no longer shows them
+// A session is one row: the line of the coordinator stands for what was asked before it, which is kept and not drawn.
 // What a closed session left open is still shown, apart and out of the count.
 
 const classOf = (kind: Held['kind']) => (kind === 'block' ? 'block' : 'question')
-const isOpening = (h: Held, at: number) => h.openedAt !== undefined && at <= (h.openedAt ?? at)
+const isOpening = (h: { openedAt?: number | null }, at: number) => h.openedAt !== undefined && at <= (h.openedAt ?? at)
 const keyOf = (h: Held) => JSON.stringify([h.name, h.kind, h.id])
 
 /** Takes away what was asked up to `at`; a mark stops the sweep from bringing it back. With an `id`, of that one session only. */
@@ -84,21 +88,21 @@ function move(board: Board, from: string, to: string, now: number): Board {
   for (const h of Object.values(board.held).filter(h => h.name === from)) {
     if (Object.values(out.held).some(o => o.name === to && o.kind === h.kind)) continue
     out = settle(out, from, [classOf(h.kind)], now)
-    out = keep(out, { ...h, name: to, id: '', openedAt: null })
+    out = keep(out, { ...h, name: to, id: '', openedAt: null, movedAt: now })
   }
   if (out.lines[from] === undefined) return out
   const { [from]: line, ...lines } = out.lines
   const own = lines[to]
-  return { ...out, lines: own !== undefined && own.at >= line!.at ? lines : { ...lines, [to]: line! } }
+  return { ...out, lines: own !== undefined && own.at >= line!.at ? lines : { ...lines, [to]: { ...line!, openedAt: null, movedAt: now } } }
 }
 
 export function applyReport(board: Board, text: string, events: Record<string, string>, now: number): Board {
   let out = board
-  for (const { name, written, event, body } of reportsIn(text, events)) {
-    const asked = (kind: Held['kind']) => keep(out, { name, kind, id: '', label: written, text: clean(body), at: now })
+  for (const { name, event, body } of reportsIn(text, events)) {
+    const asked = (kind: Held['kind']) => keep(out, { name, kind, id: '', text: said(body), at: now })
     if (QUESTIONS.includes(event)) out = asked(event as Held['kind'])
     else if (BLOCKS.includes(event)) out = asked('block')
-    else if (event === 'POSTED' || event === 'DONE') out = settle(out, name, ['question', 'block'], now)
+    else if (event === 'POSTED' || event === 'DONE') out = settle(out, name, ['question', 'note', 'block'], now)
     else if (event === 'UPDATE') out = settle(out, name, ['block'], now)
     else if (event === 'HANDOFF') {
       const target = /->\s*(.+? \(\d+\))/.exec(body)?.[1]
@@ -128,22 +132,38 @@ export function applySweep(board: Board, answer: unknown, now: number): Board {
     const only = sessions.filter(other => other.name === s.name).length > 1 ? (s.id ?? '') : undefined
     const id = only ?? ''
     if (s.ownerAt != null) {
-      out = settle(out, s.name, ['question'], s.ownerAt, only, true)
+      out = settle(out, s.name, ['question', 'note'], s.ownerAt, only, true)
       const opened = Object.entries(out.held).map(([k, h]) => [k, h.name === s.name && h.openedAt === null ? { ...h, openedAt: s.ownerAt } : h])
       out = { ...out, held: Object.fromEntries(opened) }
+      const line = out.lines[s.name]
+      if (only === undefined && line !== undefined) {
+        const { [s.name]: _line, ...lines } = out.lines
+        const isAnswered = line.group === 'NEEDS_YOU' && line.at <= s.ownerAt && !isOpening(line, s.ownerAt)
+        out = { ...out, lines: isAnswered ? lines : { ...lines, [s.name]: line.openedAt === null ? { ...line, openedAt: s.ownerAt } : line } }
+      }
     }
     const last = s.report
     const isClosing = last?.event === 'POSTED' || last?.event === 'DONE'
-    if (last?.at != null && isClosing) out = settle(out, s.name, ['question', 'block'], last.at, only)
+    if (last?.at != null && isClosing) out = settle(out, s.name, ['question', 'note', 'block'], last.at, only)
     if (last?.at != null && last.event === 'UPDATE') out = settle(out, s.name, ['block'], last.at, only)
     for (const q of s.questions) {
-      out = fromSweep(out, { name: s.name, kind: q.event as Held['kind'], id, label: q.label, text: clean(q.body), at: q.at ?? 0 })
+      out = fromSweep(out, { name: s.name, kind: q.event as Held['kind'], id, text: said(q.body), at: q.at ?? 0 })
     }
     for (const a of s.asks.filter(a => a.group === 'blocked')) {
-      out = fromSweep(out, { name: s.name, kind: 'block', id, label: null, text: clean(a.text), at: a.at ?? 0 })
+      out = fromSweep(out, { name: s.name, kind: 'block', id, text: said(a.text), at: a.at ?? 0 })
     }
   }
   return out
+}
+
+const TRACKER = 'tracker' // as day.py calls it, which puts its lines in quotes
+
+function unquoted(text: unknown): string {
+  try {
+    return said(JSON.parse(String(text)))
+  } catch {
+    return said(text)
+  }
 }
 
 const str = (v: unknown): string | null => clean(v) || null
@@ -191,7 +211,7 @@ export function applyDay(board: Board, answer: unknown): Board {
       ...empty,
       unavailable: Array.isArray(day.unavailable) ? day.unavailable.map(u => clean(u)) : [],
       items: (day.rows as any[]).map(r => ({
-        text: clean(r.text),
+        text: r.where === TRACKER ? unquoted(r.text) : clean(r.text),
         label: clean(r.where),
         named: [],
         session: null,
@@ -215,9 +235,11 @@ export function applyRows(board: Board, rows: unknown, now: number): { board: Bo
     }
     if (line !== undefined && typeof line !== 'string') return { error: `rows[${i}].line must be a string` }
     const name = session.trim()
-    const { [name]: _old, ...lines } = out.lines
-    out = { ...out, lines: group === null ? lines : { ...lines, [name]: { group: group as LineGroup, text: clean(line), at: now } } }
-    out = settle(out, name, group === 'NEEDS_YOU' ? ['maybe'] : ['maybe', 'question', 'block'], now)
+    const { [name]: old, ...lines } = out.lines
+    const isUnopened = old?.openedAt === null || Object.values(out.held).some(h => h.name === name && h.openedAt === null)
+    const next: Line = { group: group as LineGroup, text: clean(line), at: now, ...(isUnopened ? { openedAt: null } : {}) }
+    out = { ...out, lines: group === null ? lines : { ...lines, [name]: next } }
+    out = settle(out, name, group === 'NEEDS_YOU' ? ['maybe'] : ['maybe', 'question', 'note', 'block'], now)
   }
   const listed = new Set(board.sessions.map(s => s.name))
   const missing = rows.map((r: any) => r.session.trim()).filter(n => !listed.has(n))
@@ -232,22 +254,29 @@ const LINE_TO: Record<LineGroup, 'needs' | Counted> = {
   NEEDS_YOU: 'needs', WORKING: 'working', WAITING_ON_OTHERS: 'waiting', IDLE: 'idle', PARKED: 'parked',
 }
 
-/** One thing that waits. `session` is the window a press shows, `url` the page a link opens. */
+export type Kind = 'decision' | 'page' | 'change' | 'note' | 'app' | 'blocked' | 'closed'
+
+/** What waits on one session, or one thing of the day. `session` is the window a press shows, `url` the page a link opens. */
 export type Entry = {
   title: string
+  kind: Kind
   at: number | null
   badge: string | null
-  label: string | null
-  text: string
+  parts: { label: string | null; text: string }[]
   meta: string
   session: string | null
   url: string | null
-  stale: boolean
   isParked: boolean
 }
 
+export type Section = { kind: Kind; title: string; entries: Entry[] }
+
+const TITLES: [Kind, string][] = [['decision', 'Your decision'], ['page', 'Page to read'], ['change', 'Pull request'], ['note', 'Note']]
+
 export type View = {
   notices: string[]
+  /** What waits on the owner, by section; `entries` are the same, in one list. */
+  sections: Section[]
   entries: Entry[]
   blocked: Entry[]
   closed: Entry[]
@@ -257,6 +286,9 @@ export type View = {
   empty: string | null
   groups: Record<string, Group>
 }
+
+/** One thing known of a session, before the things of one session are made one row. */
+type Fact = { name: string; id: string; kind: Kind; at: number | null; text: string; movedAt?: number; label?: string; badge?: string }
 
 const minutes = (ms: number) => Math.floor(ms / 60_000)
 const oldestFirst = (a: Entry, b: Entry) => (a.at ?? Infinity) - (b.at ?? Infinity)
@@ -278,72 +310,116 @@ export function view(board: Board, now: number): View {
   const listAt = day?.isApp && board.dayError === null ? day.at : null
   const named = new Set(day?.isApp ? day.items.flatMap(i => i.named) : [])
 
-  const entry = (name: string, more: Partial<Entry>): Entry => {
-    const sessions = byName.get(name) ?? []
-    return {
-      title: clean(name), at: null, badge: null, label: null, text: '', meta: '', session: name, url: null, stale: false,
-      isParked: sessions.length > 0 && sessions.every(isParked), ...more,
+  // What was asked shortly before the list may be of a session that opened while it was read; then all that is open of it counts.
+  const isFresh = board.sweptAt !== null && now - board.sweptAt <= SWEEP_STALE_MS
+  const newest = (name: string) =>
+    Math.max(board.lines[name]?.group === 'NEEDS_YOU' ? board.lines[name]!.at : 0, ...Object.values(board.held).filter(h => h.name === name).map(h => h.at))
+  const isClosed = (name: string, at: number) => isFresh && isGone(board, name) && Math.max(at, newest(name)) <= board.sweptAt! - SWEEP_STALE_MS
+  /** An id tells two live sessions of one name apart. What was heard by the name alone is of neither, and is a row of its own. */
+  const idOf = (name: string, id: string) => ((byName.get(name) ?? []).length > 1 ? id : '')
+
+  // The items of an app keep their place and their words; a line of the tracker that names a session is of that session.
+  const heard = [...Object.values(board.held).map(h => h.name), ...Object.keys(board.lines), ...Object.keys(board.marks)]
+  const names = [...new Set([...byName.keys(), ...board.known, ...heard])].sort((a, b) => b.length - a.length)
+  const items: Entry[] = []
+  const needs: Fact[] = []
+  const blocked: Fact[] = []
+  const closed: Fact[] = []
+  for (const i of day?.items ?? []) {
+    const isNote = !day!.isApp && i.label === TRACKER
+    const name = isNote ? names.find(n => i.text.startsWith(`${n}: `)) : undefined
+    if (name !== undefined) {
+      if (i.at !== null && i.at <= (board.marks[name]?.note ?? -1)) continue
+      ;(isClosed(name, i.at ?? 0) ? closed : needs).push({ name, id: '', kind: 'decision', at: i.at, text: i.text.slice(name.length + 2) })
+      continue
     }
+    const sessions = i.session === null ? [] : (byName.get(i.session) ?? [])
+    const isChange = !day!.isApp && !isNote
+    items.push({
+      title: isChange ? (i.label ?? '') : i.text, kind: day!.isApp ? 'app' : isNote ? 'note' : 'change', at: i.at, badge: null,
+      parts: isChange ? [{ label: null, text: i.text }] : [], meta: i.meta, session: i.session, url: i.url,
+      isParked: sessions.length > 0 && sessions.every(isParked),
+    })
   }
-  const needs: Entry[] = []
-  const blocked: Entry[] = []
-  const closed: Entry[] = []
 
   // What the sweep alone knows: it is drawn for as long as the sweep shows it.
   const seen = new Map<Listed, Group>()
   for (const s of board.sessions) {
     const before = needs.length
-    if (s.status === 'waiting') needs.push(entry(s.name, { at: s.updatedAt, badge: clean(s.waitingFor) || 'waiting' }))
-    if (isParked(s) && s.error) needs.push(entry(s.name, { at: s.updatedAt, label: 'PARK ERROR', text: clean(s.error) }))
+    const of = { name: s.name, id: idOf(s.name, s.id ?? ''), kind: 'decision' as const }
+    if (s.status === 'waiting') needs.push({ ...of, at: s.updatedAt, text: '', badge: clean(s.waitingFor) || 'waiting' })
+    if (isParked(s) && s.error) needs.push({ ...of, at: s.updatedAt, label: 'Park error', text: clean(s.error) })
     for (const a of s.asks.filter(a => a.group === 'maybe')) {
       const at = a.at ?? 0
       const isAnswered = at <= (board.marks[s.name]?.maybe ?? -1) || (s.ownerAt ?? -1) > at
       const isListed = named.has(s.name) && listAt !== null && at < listAt
-      if (!isAnswered && !isListed) needs.push(entry(s.name, { at: a.at, label: 'MAYBE', text: clean(a.text) }))
+      if (!isAnswered && !isListed) needs.push({ ...of, at: a.at, label: 'Maybe', text: said(a.text) })
     }
     if (needs.length > before) seen.set(s, 'needs')
   }
 
-  // What is kept here, of a session listed or not. What was asked shortly before the list may be of one that opened while it was read.
-  const isFresh = board.sweptAt !== null && now - board.sweptAt <= SWEEP_STALE_MS
-  const isClosed = (name: string, at: number) => isFresh && isGone(board, name) && at <= board.sweptAt! - SWEEP_STALE_MS
-  const unlisted = (name: string) => (board.sweptAt !== null && !byName.has(name) ? { badge: 'not listed' } : {})
+  // What is kept here, of a session listed or not.
   const mark = (name: string, id: string, group: Group) => {
     for (const s of byName.get(name) ?? []) {
       if (id !== '' && id !== s.id) continue
       if (seen.get(s) !== 'needs') seen.set(s, group)
     }
   }
-  for (const [name, line] of Object.entries(board.lines)) {
-    if (line.group !== 'NEEDS_YOU') continue
-    if (isClosed(name, line.at)) {
-      closed.push(entry(name, { at: line.at, text: line.text, session: null }))
-      continue
-    }
-    const stale = (byName.get(name) ?? []).some(s => (s.updatedAt ?? 0) > line.at)
-    needs.push(entry(name, { at: line.at, text: line.text, stale, ...unlisted(name) }))
-    mark(name, '', 'needs')
-  }
+  for (const f of needs) mark(f.name, f.id, 'needs')
   const held = Object.values(board.held)
   for (const h of held) {
     // Heard by its name and read in one of two sessions with that name: it is one.
     if (h.id === '' && held.some(o => o.id !== '' && o.name === h.name && o.kind === h.kind && o.text === h.text)) continue
-    if (isClosed(h.name, h.at)) {
-      closed.push(entry(h.name, { at: h.at, label: h.label, text: h.text, session: null }))
-      continue
+    const isBlock = h.kind === 'block'
+    const fact: Fact = { name: h.name, id: idOf(h.name, h.id), movedAt: h.movedAt, kind: isBlock ? 'blocked' : h.kind === 'PAGE-READY' ? 'page' : 'decision', at: h.at, text: h.text }
+    if (isClosed(h.name, h.at)) closed.push(fact)
+    else {
+      ;(isBlock ? blocked : needs).push(fact)
+      mark(h.name, fact.id, isBlock ? 'blocked' : 'needs')
     }
-    const row = entry(h.name, { at: h.at, label: h.label, text: h.text, ...unlisted(h.name) })
-    if (h.kind === 'block') blocked.push(row)
-    else needs.push(row)
-    mark(h.name, h.id, h.kind === 'block' ? 'blocked' : 'needs')
   }
+
+  /** One row for each session: under a line of the coordinator, only what came after it is drawn, and what is no question of the session's. */
+  const rowsOf = (facts: Fact[], isGoneNow: boolean): Entry[] => {
+    const lines = Object.entries(board.lines).filter(([name, l]) => l.group === 'NEEDS_YOU' && isClosed(name, l.at) === isGoneNow)
+    const keys = new Map<string, Fact[]>()
+    for (const f of facts) keys.set(JSON.stringify([f.name, f.id]), [...(keys.get(JSON.stringify([f.name, f.id])) ?? []), f])
+    for (const [name] of lines) if (!keys.has(JSON.stringify([name, '']))) keys.set(JSON.stringify([name, '']), [])
+    return [...keys].map(([key, own]) => {
+      const [name, id] = JSON.parse(key) as [string, string]
+      const line = id === '' ? lines.find(([n]) => n === name)?.[1] : undefined
+      const covers = (f: Fact) => line !== undefined && line.text !== '' && f.label === undefined && f.kind !== 'blocked' &&
+        f.at !== null && f.at <= line.at &&
+        // A line that a handoff brought stands only for what came with it.
+        (line.movedAt === undefined ? (f.movedAt ?? 0) <= line.at : f.movedAt !== undefined && f.movedAt <= line.movedAt)
+      const drawn = own.filter(f => f.text !== '' && !covers(f)).sort((a, b) => Number(a.kind === 'blocked') - Number(b.kind === 'blocked') || (a.at ?? 0) - (b.at ?? 0))
+      const asked = own.filter(f => f.kind !== 'blocked')
+      const times = (asked.length > 0 ? asked : own).flatMap(f => (f.at === null ? [] : [f.at]))
+      const sessions = byName.get(name) ?? []
+      const isAlone = asked.length === 0 && line === undefined
+      return {
+        title: clean(name),
+        kind: isGoneNow ? 'closed' : isAlone ? 'blocked' : asked.length > 0 && asked.every(f => f.kind === 'page') ? 'page' : 'decision',
+        at: times.length > 0 && (asked.length > 0 || line === undefined) ? Math.min(...times) : (line?.at ?? null),
+        badge: own.find(f => f.badge !== undefined)?.badge ?? (!isGoneNow && board.sweptAt !== null && !byName.has(name) ? 'not listed' : null),
+        parts: [
+          ...(line !== undefined && line.text !== '' ? [{ label: null, text: line.text }] : []),
+          ...drawn.map(f => ({ label: f.label ?? (f.kind === 'blocked' && !isAlone ? 'Blocked' : null), text: f.text })),
+        ],
+        meta: '', session: isGoneNow ? null : name, url: null, isParked: sessions.length > 0 && sessions.every(isParked),
+      }
+    })
+  }
+  for (const [name, line] of Object.entries(board.lines)) if (line.group === 'NEEDS_YOU' && !isClosed(name, line.at)) mark(name, '', 'needs')
+  const rows = rowsOf([...needs, ...blocked], false).sort(oldestFirst)
+  const gone = rowsOf(closed, true).sort(oldestFirst)
 
   const counts = { working: 0, waiting: day?.waiting ?? 0, parked: 0, idle: 0 }
   const groups: Record<string, Group> = {}
   for (const [name, line] of Object.entries(board.lines)) {
     if (!byName.has(name) && line.group === 'NEEDS_YOU' && !isClosed(name, line.at)) groups[name] = 'needs'
   }
-  for (const h of held) if (!byName.has(h.name) && !isClosed(h.name, h.at) && groups[h.name] !== 'needs') groups[h.name] = h.kind === 'block' ? 'blocked' : 'needs'
+  for (const f of [...blocked, ...needs]) if (!byName.has(f.name) && groups[f.name] !== 'needs') groups[f.name] = f.kind === 'blocked' ? 'blocked' : 'needs'
   for (const s of board.sessions) {
     let group = seen.get(s)
     if (group === undefined) {
@@ -354,17 +430,21 @@ export function view(board: Board, now: number): View {
     if (groups[s.name] !== 'needs') groups[s.name] = group
   }
 
-  const items = (day?.items ?? []).map(i => {
-    const sessions = i.session === null ? [] : (byName.get(i.session) ?? [])
-    return {
-      title: i.text, at: i.at, badge: null, label: i.label, text: '', meta: i.meta, session: i.session, url: i.url, stale: false,
-      isParked: sessions.length > 0 && sessions.every(isParked),
-    }
-  })
-  // A day command's list comes first, in its order.
-  const entries = day?.isApp ? [...items, ...needs.sort(oldestFirst)] : [...needs, ...items].sort(oldestFirst)
-  blocked.sort(oldestFirst)
-  closed.sort(oldestFirst)
+  // The classes of a day command come first, in its order.
+  const sections: Section[] = []
+  for (const [n, i] of (day?.items ?? []).entries()) {
+    if (!day!.isApp) break
+    const title = i.label ?? ''
+    if (sections.at(-1)?.title === title) sections.at(-1)!.entries.push(items[n]!)
+    else sections.push({ kind: 'app', title, entries: [items[n]!] })
+  }
+  const listed = [...rows, ...items.filter(i => i.kind !== 'app').sort(oldestFirst)]
+  for (const [kind, title] of TITLES) {
+    const own = listed.filter(e => e.kind === kind)
+    if (own.length > 0) sections.push({ kind, title, entries: own })
+  }
+  const entries = sections.flatMap(s => s.entries)
+  const stuck = rows.filter(e => e.kind === 'blocked')
 
   const notices: string[] = []
   if (board.sweepError !== null) notices.push(`Sessions could not be read: ${board.sweepError}`)
@@ -381,13 +461,13 @@ export function view(board: Board, now: number): View {
 
   const lines = day?.lines ?? []
   const hasRead = (board.sweptAt !== null || board.sweepError !== null) && (day !== null || board.dayError !== null)
-  const empty = entries.length + lines.length + blocked.length + closed.length > 0 ? null
+  const empty = entries.length + lines.length + stuck.length + gone.length > 0 ? null
     : !hasRead ? 'Reading...'
     : notices.length > 0 ? 'Nothing listed, but not everything could be read'
     : 'Nothing waits on you'
   const detached = board.detached.filter(n => groups[n] !== 'waiting' && groups[n] !== 'parked')
 
-  return { notices, entries, blocked, closed, lines, counts, detached, empty, groups }
+  return { notices, sections, entries, blocked: stuck, closed: gone, lines, counts, detached, empty, groups }
 }
 
 const TAGS: Record<Group, string> = { needs: 'YOU', blocked: 'WAIT', working: 'WORK', waiting: 'WAIT', parked: '', idle: '' }
@@ -399,5 +479,5 @@ export function tags(board: Board, now: number): Record<string, string> {
 export function age(at: number | null, now: number): string {
   if (at === null) return ''
   const min = Math.max(0, minutes(now - at))
-  return min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ago`
+  return min < 60 ? `${min} min ago` : min < 48 * 60 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} d ago`
 }

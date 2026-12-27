@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applySweep, tags, view } from './pane/board'
-import type { Entry } from './pane/board'
+import type { Entry, Kind } from './pane/board'
 import { clean, webHref } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
 import type { Board, Who } from '../types'
@@ -16,6 +16,10 @@ const SESSIONS_MS = 30_000
 const DAY_MS = 120_000
 const DAY_TIMEOUT_MS = 270_000 // above what panel.py gives day.py
 const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
+// Keys of the person's theme, so that each reads on a dark and on a light one.
+const COLORS: Record<Kind, string> = {
+  decision: 'warning', page: 'suggestion', change: 'success', note: 'merged', app: 'suggestion', blocked: 'error', closed: 'inactive',
+}
 const OWNER_ORIGINS = ['composer', 'bridge']
 const TOOL = 'mcp__aidex-coordinator__'
 
@@ -172,8 +176,8 @@ async function openPane($: EngineInterface, self: Who) {
     name: 'set_rows',
     description:
       'Sets the group and a one-line text for sessions on the waiting pane. One call can carry every row. ' +
-      'PARKED, WORKING, WAITING_ON_OTHERS and IDLE rows are only counted; a NEEDS_YOU line is drawn. ' +
-      'A newer report of that session outranks the line; group null clears it.',
+      'PARKED, WORKING, WAITING_ON_OTHERS and IDLE rows are only counted; a NEEDS_YOU line is the text of the row of ' +
+      'that session, in place of what it asked before. A newer report is drawn under it; group null clears it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -446,22 +450,31 @@ export const register: Register = on => {
     const v = view(b, now)
     const seen = new Set<string>()
     const keyOf = (base: string, i: number) => {
-      const key = seen.has(base) ? `${base}:${i}` : base
+      let key = base
+      for (let n = i; seen.has(key); n++) key = `${base}:${n}`
       seen.add(key)
       return key
     }
-    const lines = (entry: Entry) => {
-      const when = age(entry.at, now)
-      const detail = [entry.stale ? 'CHANGED SINCE' : null, entry.label, entry.text].filter(p => p !== null && p !== '').join('  ')
-      return (
-        <Box flexDirection="column">
-          <Text bold>{when === '' ? entry.title : `${entry.title}  ·  ${when}`}</Text>
-          {entry.badge !== null && <Text color="warning">{entry.badge.toUpperCase()}</Text>}
-          {detail !== '' && <Text dimColor>{detail}</Text>}
+    const lines = (entry: Entry) => (
+      <Box>
+        <Text color={COLORS[entry.kind]}>{'▌ '}</Text>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+          <Box justifyContent="space-between">
+            <Box flexShrink={1}>
+              <Text bold>{entry.title}</Text>
+            </Box>
+            <Box flexShrink={0} marginLeft={2}>
+              <Text dimColor>{age(entry.at, now)}</Text>
+            </Box>
+          </Box>
+          {entry.badge !== null && <Text color={COLORS[entry.kind]}>{entry.badge.toUpperCase()}</Text>}
+          {entry.parts.map(part => (
+            <Text>{part.label === null ? part.text : `${part.label}: ${part.text}`}</Text>
+          ))}
           {entry.meta !== '' && <Text dimColor>{entry.meta}</Text>}
         </Box>
-      )
-    }
+      </Box>
+    )
     const row = (entry: Entry, i: number) => {
       const { session, url, isParked } = entry
       const press = (name: string) => (isParked ? sayHowToWake($, name) : launch($, [...script($, 'window.py'), 'attach', name], name))
@@ -477,11 +490,24 @@ export const register: Register = on => {
               {lines(entry)}
             </Button>
           ) : (
-            lines(entry)
+            <Box paddingLeft={1}>{lines(entry)}</Box>
           )}
           {url !== null && (
-            <Button key={keyOf(`link:${url}`, i)} label={url} plain onPress={() => openUrl($, url)} />
+            <Box paddingLeft={3}>
+              <Button key={keyOf(`link:${url}`, i)} label={url} plain onPress={() => openUrl($, url)} />
+            </Box>
           )}
+        </Box>
+      )
+    }
+    const section = (kind: Kind, title: string, entries: Entry[]) => {
+      const head = ` ${title.toUpperCase()}  ${entries.length}  `
+      return (
+        <Box flexDirection="column">
+          <Text bold color={COLORS[kind]} wrap="truncate-end">
+            {head + '─'.repeat(Math.max(0, e.props.bodyColumns - 2 - head.length))}
+          </Text>
+          {entries.map(row)}
         </Box>
       )
     }
@@ -489,20 +515,22 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" paddingX={1}>
-        {v.notices.map(notice => (
-          <Text color="warning">{notice}</Text>
-        ))}
-        {v.entries.map(row)}
-        {v.blocked.length > 0 && <Text bold>Blocked</Text>}
-        {v.blocked.map(row)}
-        {v.closed.length > 0 && <Text bold>Left open by closed sessions</Text>}
-        {v.closed.map(row)}
-        {v.lines.map(line => (
-          <Text>{line}</Text>
-        ))}
-        {v.empty !== null && <Text>{v.empty}</Text>}
-        {v.detached.length > 0 && <Text color="warning">{`NO WINDOW: ${v.detached.map(n => clean(n)).join(', ')}`}</Text>}
-        <Text dimColor>{`working ${working} · waiting on others ${waiting} · parked ${parked} · idle ${idle}`}</Text>
+        <Box flexDirection="column" paddingLeft={1}>
+          {v.notices.map(notice => (
+            <Text color="warning">{notice}</Text>
+          ))}
+        </Box>
+        {v.sections.map(s => section(s.kind, s.title, s.entries))}
+        {v.blocked.length > 0 && section('blocked', 'Blocked', v.blocked)}
+        {v.closed.length > 0 && section('closed', 'Left open by closed sessions', v.closed)}
+        <Box flexDirection="column" paddingLeft={1}>
+          {v.lines.map(line => (
+            <Text>{line}</Text>
+          ))}
+          {v.empty !== null && <Text>{v.empty}</Text>}
+          {v.detached.length > 0 && <Text color="warning">{`NO WINDOW: ${v.detached.map(n => clean(n)).join(', ')}`}</Text>}
+          <Text dimColor>{`working ${working} · waiting on others ${waiting} · parked ${parked} · idle ${idle}`}</Text>
+        </Box>
       </Box>
     )
   })

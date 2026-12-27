@@ -2,7 +2,9 @@
 import { expect, test } from 'claude-code/testing'
 
 import { EMPTY, age, applyDay, applyReport, applyRows, applySweep, view } from '../../hooks/pane/board'
+import type { Entry } from '../../hooks/pane/board'
 import type { Board, Listed } from '../../types'
+import { shorten } from '../../hooks/pane/text'
 import { EVENTS, NOW } from './world'
 
 const MIN = 60_000
@@ -20,8 +22,9 @@ const ask = (group: string, text: string, min: number) => ({ group, text, at: T(
 const question = (event: string, body: string, min: number) => ({ event, label: event, body, at: T(min) })
 const titles = (board: Board, at = NOW) => view(board, at).entries.map(e => e.title)
 const blocked = (board: Board, at = NOW) => view(board, at).blocked.map(e => e.title)
-const texts = (board: Board, at = NOW) => view(board, at).entries.map(e => e.text)
-const closed = (board: Board, at = NOW) => view(board, at).closed.map(e => [e.title, e.text])
+const said = (e: Entry) => e.parts.map(p => p.text)
+const texts = (board: Board, at = NOW) => view(board, at).entries.flatMap(said)
+const closed = (board: Board, at = NOW) => view(board, at).closed.map(e => [e.title, ...said(e)])
 const rows = (board: Board, at = NOW) => [...view(board, at).entries, ...view(board, at).blocked, ...view(board, at).closed]
 
 // ---- the table: every kind of item against every event ----
@@ -47,13 +50,14 @@ const ITEMS = {
 type Item = keyof typeof ITEMS
 
 const IS: Record<Item, (e: ReturnType<typeof rows>[number]) => boolean> = {
-  line: e => e.text === 'LINE',
-  question: e => e.label === 'NEEDS-OWNER' && e.text === 'Q',
-  page: e => e.label === 'PAGE-READY' && e.text === 'Q',
+  line: e => said(e).includes('LINE'),
+  // Under a newer line its own words are not drawn; the row is there and keeps its kind.
+  question: e => said(e).includes('Q') || (['decision', 'closed'].includes(e.kind) && said(e).includes('LINE')),
+  page: e => said(e).includes('Q') || (['page', 'closed'].includes(e.kind) && said(e).includes('LINE')),
   dialog: e => e.badge === 'permission',
-  parkError: e => e.label === 'PARK ERROR',
-  block: e => e.text === 'BLOCK',
-  maybe: e => e.label === 'MAYBE',
+  parkError: e => e.parts.some(p => p.label === 'Park error'),
+  block: e => said(e).includes('BLOCK'),
+  maybe: e => e.parts.some(p => p.label === 'Maybe'),
 }
 
 const report = (line: string) => (w: World) => ({ ...w, board: got(w.board, `[a] ${line}`) })
@@ -86,7 +90,7 @@ const EVENTS_OF_A_SESSION: Record<string, (w: World) => World> = {
 
 // The events that take each item away; every other one leaves it.
 const SETTLES: Record<Item, string[]> = {
-  line: ['set_rows WORKING', 'set_rows null'],
+  line: ['set_rows WORKING', 'set_rows null', 'the owner wrote there'],
   question: ['set_rows WORKING', 'set_rows null', 'POSTED', 'DONE', 'the owner wrote there'],
   // The newer question of the table is of the other kind, so the page stays.
   page: ['set_rows WORKING', 'set_rows null', 'POSTED', 'DONE', 'the owner wrote there'],
@@ -131,11 +135,12 @@ test('a transcript that shows a later POSTED, DONE or UPDATE settles what was he
   const later = (event: string) => swept(held, [listed('a', { report: { event, body: 'x', at: T(1) } })], T(2))
   const cases: [string, number, number][] = [['POSTED', 0, 0], ['DONE', 0, 0], ['UPDATE', 1, 0], ['NEEDS-OWNER', 1, 1]]
   for (const [event, asked, block] of cases) {
-    expect([titles(later(event), T(2)).length, blocked(later(event), T(2)).length], event).toEqual([asked, block])
+    const drawn = [...texts(later(event), T(2)), ...view(later(event), T(2)).blocked.flatMap(said)]
+    expect(['q', 'b'].map(t => Number(drawn.includes(t))), event).toEqual([asked, block])
   }
 })
 
-test('the same question heard and swept is one row, and two kinds are two', () => {
+test('the same question heard and swept is one, and two kinds are two texts of one row', () => {
   const board = got(swept(EMPTY, [listed('a')]), '[a] NEEDS-OWNER: q')
   const session = listed('a', { questions: [question('NEEDS-OWNER', 'q', -1), question('PAGE-READY', 'p', -20)] })
 
@@ -149,7 +154,7 @@ test('a maybe is drawn also under a busy session, and hidden only by a newer lis
   })
   const board = swept(EMPTY, [session])
 
-  expect(view(board, NOW).entries[0]).toMatchObject({ label: 'MAYBE', text: 'really?' })
+  expect(view(board, NOW).entries[0]).toMatchObject({ parts: [{ label: 'Maybe', text: 'really?' }] })
   expect(titles(applyDay(board, list(-1)))).toEqual(['row'])
   expect(titles(applyDay(board, list(-10)))).toEqual(['row', 'a'])
   expect(titles(applyDay(board, list(null)))).toEqual(['row', 'a'])
@@ -163,7 +168,8 @@ test('the list of an app hides no question, dialog or block', () => {
   const list = { app: { at: new Date(NOW).toISOString(), classes: [{ id: 'q', rows: [{ text: 'row', session: 'a' }] }] } }
   const board = applyDay(swept(EMPTY, [session]), list)
 
-  expect([titles(board), blocked(board)]).toEqual([['row', 'a', 'a'], ['a']])
+  expect([titles(board), blocked(board)]).toEqual([['row', 'a'], []])
+  expect(view(board, NOW).entries[1]).toMatchObject({ badge: 'permission', parts: [{ text: 'q' }, { label: 'Blocked', text: 'b' }] })
 })
 
 test('sessions with no item are counted by the line first, else by the status', () => {
@@ -186,10 +192,11 @@ test('a handoff and a resume move what is open to the successor', () => {
   for (const line of ['[a] HANDOFF: -> a (2)', '[a (2)] RESUMED: from a']) {
     // The old transcript still has the question, and does not bring it back.
     const moved = swept(got(open, line), both)
-    expect([titles(moved), blocked(moved)], line).toEqual([['a (2)', 'a (2)'], ['a (2)']])
+    expect([titles(moved), blocked(moved)], line).toEqual([['a (2)'], []])
+    expect(texts(moved), line).toEqual(['LINE', 'b'])
   }
-  for (const line of ['[a] HANDOFF: to somebody', '[b (2)] RESUMED: from b']) expect(titles(got(open, line)), line).toEqual(['a', 'a'])
-  expect(titles(got(got(open, '[a (2)] RESUMED: from a'), '[a] RESUMED: x'))).toEqual(['a (2)', 'a (2)'])
+  for (const line of ['[a] HANDOFF: to somebody', '[b (2)] RESUMED: from b']) expect(titles(got(open, line)), line).toEqual(['a'])
+  expect(titles(got(got(open, '[a (2)] RESUMED: from a'), '[a] RESUMED: x'))).toEqual(['a (2)'])
 })
 
 test('what a closed session left open is shown apart, not counted, and marks no tab', () => {
@@ -198,10 +205,10 @@ test('what a closed session left open is shown apart, not counted, and marks no 
   const v = view(swept(open, []), NOW)
 
   expect([v.entries, v.blocked, v.groups]).toEqual([[], [], {}])
-  expect(v.closed.map(e => [e.text, e.session])).toEqual([['q', null], ['b', null], ['LINE', null]])
+  expect(v.closed.map(e => [said(e), e.session])).toEqual([[['LINE', 'b'], null]])
   expect(v.empty).toBe(null)
   // It is back, or somebody settled it.
-  expect(titles(swept(swept(open, []), [listed('a')], T(1)), T(1))).toEqual(['a', 'a'])
+  expect(titles(swept(swept(open, []), [listed('a')], T(1)), T(1))).toEqual(['a'])
   expect(closed(set(swept(open, []), null))).toEqual([])
 })
 
@@ -277,9 +284,137 @@ test('set_rows says which names are not listed, and refuses a wrong row', () => 
   for (const given of wrong) expect(applyRows(EMPTY, given, NOW)).toHaveProperty('error')
 })
 
-test('a line older than what the session did since is marked', () => {
-  expect(view(set(swept(EMPTY, [listed('a')]), 'NEEDS_YOU', T(-2)), NOW).entries[0]!.stale).toBe(true)
-  expect(view(set(swept(EMPTY, [listed('a')]), 'NEEDS_YOU'), NOW).entries[0]!.stale).toBe(false)
+test('a session is one row, whose text is the line of the coordinator and what came after it', () => {
+  const asked = swept(EMPTY, [listed('a', { questions: [question('PAGE-READY', 'page', -30), question('NEEDS-OWNER', 'go', -20)] })])
+  const kinds = (board: Board) => view(board, NOW).entries.map(e => [e.kind, e.at, said(e)])
+
+  expect(kinds(asked)).toEqual([['decision', T(-30), ['page', 'go']]])
+  expect(kinds(set(asked, 'NEEDS_YOU', T(-25)))).toEqual([['decision', T(-30), ['LINE', 'go']]])
+  expect(kinds(set(asked, 'NEEDS_YOU', T(-20)))).toEqual([['decision', T(-30), ['LINE']]])
+  // A line with no words covers nothing.
+  expect(kinds(set(asked, 'NEEDS_YOU', T(-5), 'a', ''))).toEqual([['decision', T(-30), ['page', 'go']]])
+  const page = swept(EMPTY, [listed('a', { questions: [question('PAGE-READY', 'page', -30)] })])
+  expect(kinds(set(page, 'NEEDS_YOU'))).toEqual([['page', T(-30), ['LINE']]])
+  expect(kinds(set(swept(EMPTY, [listed('a')]), 'NEEDS_YOU'))).toEqual([['decision', NOW, ['LINE']]])
+})
+
+test('a line goes when the owner writes in that session, not with the prompt that opened a successor', () => {
+  const lined = (at: number) => set(swept(EMPTY, [listed('a')]), 'NEEDS_YOU', T(at))
+  const wrote = (at: number, name = 'a') => [listed(name, { ownerAt: T(at) })]
+  expect(titles(swept(lined(-5), wrote(-5)))).toEqual([])
+  expect(titles(swept(lined(-5), wrote(-6)))).toEqual(['a'])
+  // Two sessions have the name: whose line it is cannot be told.
+  expect(titles(swept(lined(-5), [listed('a', { id: '1', ownerAt: NOW }), listed('a', { id: '2' })]))).toEqual(['a'])
+
+  const moved = got(lined(-5), '[a (2)] RESUMED: from a')
+  const opened = swept(swept(moved, wrote(-3, 'a (2)')), wrote(-3, 'a (2)'))
+  expect(titles(opened)).toEqual(['a (2)'])
+  expect(titles(swept(opened, wrote(-1, 'a (2)')))).toEqual([])
+})
+
+test('a line of the tracker that starts with the name of a session is of its row', () => {
+  const row = (text: string, at: number | null = null) => ({ where: 'tracker', url: '', at, text: JSON.stringify(text) })
+  const board = (...rows: unknown[]) => applyDay(swept(EMPTY, [listed('a'), listed('a: b'), listed('c')]), { rows, unavailable: [] })
+  const got = (b: Board) => view(b, NOW).entries.map(e => [e.title, e.kind, e.session, said(e)])
+
+  // The longest name wins, and a text that only starts like one is a note.
+  expect(got(board(row('a: b: say "yes"', T(-9))))).toEqual([['a: b', 'decision', 'a: b', ['say "yes"']]])
+  expect(got(board(row('ab: x'), row('buy ink')))).toEqual([['ab: x', 'note', null, []], ['buy ink', 'note', null, []]])
+  expect(view(board(row('c: x')), NOW).counts.idle).toBe(2)
+  // What settles a question settles the older note of that session; one with no time stays.
+  const worked = (at: number | null) => titles(set(board(row('c: x', at)), 'WORKING', T(-5), 'c'))
+  expect([T(-5), T(-4), null].map(worked)).toEqual([[], ['c'], ['c']])
+  // Under a line of the coordinator: the older one is covered; one with no time may be newer.
+  const lined = (at: number | null) => set(board(row('c: note', at)), 'NEEDS_YOU', T(-5), 'c')
+  expect([T(-9), null, T(-1)].map(at => texts(lined(at)))).toEqual([['LINE'], ['LINE', 'note'], ['LINE', 'note']])
+})
+
+test('a note of a session: a handoff hides none, an answered one stays away, and an unlisted session is one row too', () => {
+  const noted = (board: Board, text: string, at: number | null) => applyDay(board, { rows: [{ where: 'tracker', url: '', at, text: JSON.stringify(text) }], unavailable: [] })
+  const both = [listed('a', { questions: [question('NEEDS-OWNER', 'q', -9)] }), listed('a (2)')]
+  expect(texts(got(noted(swept(EMPTY, both), 'a: other', T(-8)), '[a] HANDOFF: -> a (2)')).sort()).toEqual(['other', 'q'])
+
+  const answered = noted(swept(EMPTY, [listed('c', { ownerAt: T(-5) })]), 'c: x', T(-8))
+  for (const board of [answered, swept(answered, [])]) expect(rows(board)).toEqual([])
+  expect(closed(swept(noted(swept(EMPTY, [listed('c')]), 'c: x', T(-8)), []))).toEqual([['c', 'x']])
+
+  const away = noted(swept(EMPTY, []), 'e: x', T(-8))
+  expect(titles(set(away, 'NEEDS_YOU', NOW, 'e'))).toEqual(['e'])
+  expect(view(set(away, 'WORKING', T(-9), 'e'), NOW).groups).toEqual({ e: 'needs' })
+  expect(titles(set(away, 'WORKING', NOW, 'e'))).toEqual([])
+})
+
+test('what a handoff brings is not covered by a line the successor had, and a new line keeps the opening prompt from settling it', () => {
+  const both = [listed('a', { questions: [question('NEEDS-OWNER', 'q', -9)] }), listed('a (2)')]
+  const own = set(swept(EMPTY, both), 'NEEDS_YOU', T(-5), 'a (2)', 'say hi')
+  const moved = got(own, '[a (2)] RESUMED: from a', T(-4))
+  expect(texts(moved)).toEqual(['say hi', 'q'])
+  expect(texts(set(moved, 'NEEDS_YOU', T(-3), 'a (2)', 'both'))).toEqual(['both'])
+  // The line came with the question it stands for.
+  expect(texts(got(set(swept(EMPTY, both), 'NEEDS_YOU', T(-5)), '[a (2)] RESUMED: from a', T(-4)))).toEqual(['LINE'])
+
+  // Nor does the line it brings cover what the successor asked by itself.
+  const asked = got(swept(EMPTY, [listed('a'), listed('a (2)')]), '[a (2)] NEEDS-OWNER: q2', T(-9))
+  expect(texts(got(set(asked, 'NEEDS_YOU', T(-7)), '[a (2)] RESUMED: from a', T(-5)))).toEqual(['LINE', 'q2'])
+
+  // The opening prompt is seen once, also under a line that is only counted.
+  const working = got(set(swept(EMPTY, [listed('a')]), 'WORKING', T(-20)), '[a (2)] RESUMED: from a', T(-19))
+  const opened = set(swept(working, [listed('a (2)', { ownerAt: T(-18) })], T(-17)), 'NEEDS_YOU', T(-3), 'a (2)')
+  expect(titles(swept(opened, [listed('a (2)', { ownerAt: T(-2) })]))).toEqual([])
+
+  const lined = got(set(swept(EMPTY, [listed('a')]), 'NEEDS_YOU', T(-9)), '[a] HANDOFF: -> a (2)', T(-8))
+  const reworded = set(lined, 'NEEDS_YOU', T(-7), 'a (2)')
+  expect(titles(swept(reworded, [listed('a (2)', { ownerAt: T(-5) })]))).toEqual(['a (2)'])
+})
+
+test('one session is one row after another of its name closed, and when it closes itself', () => {
+  const first = listed('a', { id: '1', questions: [question('NEEDS-OWNER', 'q', -9)] })
+  const alone = swept(swept(EMPTY, [first, listed('a', { id: '2' })], T(-1)), [{ ...first, status: 'waiting', waitingFor: 'permission' }])
+  expect(view(alone, NOW).entries).toMatchObject([{ title: 'a', badge: 'permission', parts: [{ text: 'q' }] }])
+  expect(texts(set(alone, 'NEEDS_YOU'))).toEqual(['LINE'])
+
+  // The one that asked is the one that closed: whose it was cannot be told from the one that is left, so it stays there.
+  const other = swept(swept(EMPTY, [first, listed('a', { id: '2' })], T(-1)), [listed('a', { id: '2' })])
+  expect([texts(other), view(other, NOW).counts.idle, view(other, NOW).groups]).toEqual([['q'], 0, { a: 'needs' }])
+  // Both asked, one of them heard too, and it closes: nothing that is open goes.
+  const second = listed('a', { id: '2', questions: [question('NEEDS-OWNER', 'third', -3)] })
+  const both = got(swept(EMPTY, [first, second], T(-1)), '[a] NEEDS-OWNER: third', T(-1))
+  expect(texts(swept(both, [first]))).toEqual(['q', 'third'])
+
+  const gone = swept(set(ITEMS.question().board, 'NEEDS_YOU', T(-1)), [])
+  expect([texts(gone), closed(gone)]).toEqual([['LINE'], []])
+  expect([texts(swept(gone, [], T(2)), T(2)), closed(swept(gone, [], T(2)), T(2))]).toEqual([[], [['a', 'LINE']]])
+})
+
+test('entries are in sections: decisions, pages, pull requests, notes; the classes of an app come first', () => {
+  const sessions = [listed('p', { questions: [question('PAGE-READY', 'p', -90)] }), listed('d', { questions: [question('NEEDS-OWNER', 'd', -5)] })]
+  const rows = [{ where: 'tracker', url: '', at: null, text: '"n"' }, { where: 'shop#7', url: 'https://example.test/7', at: T(-99), text: 'asked' }]
+  const sections = (b: Board) => view(b, NOW).sections.map(s => [s.title, s.entries.map(e => e.title)])
+
+  expect(sections(applyDay(swept(EMPTY, sessions), { rows, unavailable: [] }))).toEqual([
+    ['Your decision', ['d']], ['Page to read', ['p']], ['Pull request', ['shop#7']], ['Note', ['n']],
+  ])
+  const app = { classes: [{ id: 'x', label: 'Soon', rows: [{ text: '1' }, { text: '2' }] }, { id: 'y', rows: [{ text: '3' }] }] }
+  expect(sections(applyDay(swept(EMPTY, sessions), { app }))).toEqual([['Soon', ['1', '2']], ['y', ['3']], ['Your decision', ['d']], ['Page to read', ['p']]])
+})
+
+test('a path is drawn as its file name', () => {
+  const cases: [string, string][] = [
+    ['open: /home/robin/acme/.context/a-b.html.', 'open: a-b.html.'],
+    ['(.context/reports/x.html) is open', '(x.html) is open'],
+    ['~/notes/today', 'today'],
+    ['docs/plans/x.md', 'x.md'],
+    ['see http://localhost:3150/a/b.html', 'see http://localhost:3150/a/b.html'],
+    ['AC-1/2/3 and/or 1/2, /restart, a / b, /', 'AC-1/2/3 and/or 1/2, /restart, a / b, /'],
+    ['folder /home/robin/acme/', 'folder acme/'],
+    ['React/Vue/Next.js, 10/20/30.5, ~3/4', 'React/Vue/Next.js, 10/20/30.5, ~3/4'],
+    ['/a/b.html,/a/c.html GET /api/v1/users example.com/docs/x.html', '/a/b.html,/a/c.html GET /api/v1/users example.com/docs/x.html'],
+    ['[page](/home/r/x.html) /api/v1/users.json /home/page', '[page](/home/r/x.html) /api/v1/users.json /home/page'],
+    ['/acme/x.md .context/a/b.json', 'x.md b.json'],
+    ['.'.repeat(40_000) + 'x/', '.'.repeat(40_000) + 'x/'],
+  ]
+  for (const [given, want] of cases) expect(shorten(given), given).toBe(want)
+  expect(texts(got(swept(EMPTY, [listed('a')]), '[a] PAGE-READY: /home/robin/x.html'))).toEqual(['x.html'])
 })
 
 test('which text is a report', () => {
@@ -326,8 +461,8 @@ test('a list of an app that says it has nothing to count gives its reason', () =
 })
 
 test('ages', () => {
-  const ages = [null, NOW + MIN, NOW - 59 * MIN, NOW - 60 * MIN].map(at => age(at, NOW))
-  expect(ages).toEqual(['', '0 min ago', '59 min ago', '1 h ago'])
+  const ages = [null, NOW + MIN, NOW - 59 * MIN, NOW - 60 * MIN, NOW - 48 * 60 * MIN + 1, NOW - 48 * 60 * MIN].map(at => age(at, NOW))
+  expect(ages).toEqual(['', '0 min ago', '59 min ago', '1 h ago', '47 h ago', '2 d ago'])
 })
 
 test('settling takes only what came before it, and a later sweep cannot lower it', () => {
@@ -350,6 +485,6 @@ test('what the owner wrote in one of two sessions settles nothing of the other',
   const answered = listed('a', { id: '2', ownerAt: NOW })
   for (const sessions of [[asking, answered], [answered, asking]]) {
     expect(texts(swept(EMPTY, sessions))).toEqual(['open'])
-    expect(texts(swept(got(swept(EMPTY, [listed('a')]), '[a] PAGE-READY: heard', T(-9)), sessions))).toEqual(['heard', 'open'])
+    expect(texts(swept(got(swept(EMPTY, [listed('a')]), '[a] PAGE-READY: heard', T(-9)), sessions))).toEqual(['open', 'heard'])
   }
 })

@@ -33,19 +33,21 @@ export type Held = {
   kind: 'NEEDS-OWNER' | 'PAGE-READY' | 'block'
   /** The session's id where two have one name, else ''. */
   id: string
-  label: string | null
   text: string
   at: number
   /** It came by a handoff: when the owner's first message there was written, which opened the session and answers nothing; null until it is seen. */
   openedAt?: number | null
+  /** When that handoff was heard: a line the successor already had says nothing of it. */
+  movedAt?: number
 }
 
 /** Up to when what a session asked is settled, by class. */
-export type Marks = { question?: number; block?: number; maybe?: number }
+export type Marks = { question?: number; note?: number; block?: number; maybe?: number }
 
 export type LineGroup = 'NEEDS_YOU' | 'WORKING' | 'WAITING_ON_OTHERS' | 'IDLE' | 'PARKED'
 
-export type Line = { group: LineGroup; text: string; at: number }
+/** What the coordinator says of a session; `openedAt` and `movedAt` as in `Held`. */
+export type Line = { group: LineGroup; text: string; at: number; openedAt?: number | null; movedAt?: number }
 
 export type Item = {
   text: string; label: string | null; named: string[]; session: string | null; url: string | null; at: number | null; meta: string

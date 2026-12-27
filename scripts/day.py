@@ -26,6 +26,7 @@ CHANGES = {"asked": ["--review-requested=@me"], "back": ["--author=@me", "--revi
            "approved": ["--author=@me", "--review=approved"]}
 WHAT = {"asked": "your review is asked", "back": "changes were asked for on yours", "approved": "yours is approved"}
 LIMIT = 50
+TIMED = re.compile(r"(\d{4}-\d\d-\d\dT[\d:.]+Z)\t(.+)")
 CHANGE = re.compile(r"(?:([\w.-]+)/)?([\w.-]*\w)#([0-9]+)")
 QUESTION = re.compile(r"\?[\s*_)`\"'\u201d\u00bb]*$")
 
@@ -44,6 +45,13 @@ def output(command, cwd):
 def quoted(text):
     """Words that others wrote, a title or a line of the tracker: in quotes, and with no control character."""
     return json.dumps(text, ensure_ascii=False)
+
+
+def noted(line):
+    """(when, text) of a line of the tracker: it may start with its UTC time and a tab."""
+    m = TIMED.fullmatch(line)
+    at = sweep.as_ms(m[1]) if m else None
+    return (at, m[2].strip()) if at else (None, line)
 
 
 def changes(kind, owners, cwd):
@@ -144,7 +152,7 @@ def build(p, project):
                     if s["partial"] or not s["text"] and not s["report"]]
     for rows in groups.values():
         rows.sort(key=lambda r: r["at"] or 0)
-    groups["owner"] += [{"where": "tracker", "at": None, "url": "", "text": quoted(line)} for line in lines]
+    groups["owner"] += [{"where": "tracker", "at": at, "url": "", "text": quoted(text)} for at, text in map(noted, lines)]
     listed = {r["where"] for rows in groups.values() for r in rows}
     return {"groups": groups, "at_work": sorted(s["name"] for s in sessions if s["name"] not in listed), "unavailable": unavailable}
 
