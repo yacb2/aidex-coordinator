@@ -3,11 +3,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applySweep, tags, view } from './pane/board'
+import { EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applySweep, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Kind } from './pane/board'
 import { clean, webHref } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
-import type { Board, Who } from '../types'
+import type { Board, Kept, Who } from '../types'
 
 const PANE = 'waiting'
 const TITLE = 'Waiting on you'
@@ -24,10 +24,13 @@ const OWNER_ORIGINS = ['composer', 'bridge']
 const TOOL = 'mcp__aidex-coordinator__'
 
 const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-4' })
+// Comes back with the conversation; the board ends with the process.
+const kept = atom({ plugin: 'aidex-coordinator', key: 'kept' } as const, null as Kept | null, { shape: 'kept-1' })
 
 let known: Who | null = null
 let asking: Promise<Who | null> | null = null
 let sentTags = '{}'
+let isKeepFailed = false
 const running: Record<string, Promise<void> | undefined> = {}
 const isAskedAgain: Record<string, boolean> = {}
 
@@ -71,17 +74,33 @@ async function who($: EngineInterface): Promise<Who | null> {
   return typeof answer.kind === 'string' && answer.kind !== 'none' ? (answer as Who) : null
 }
 
+/** One write at a time, each of the newest board, and only when it changed: every write joins the transcript.
+ *  A board not swept yet may still lack what comes back with the conversation. A refused write stops nothing else. */
+const remember = ($: EngineInterface) => once('keep', async () => {
+  const b = await read($, board)
+  if (b.sweptAt === null) return
+  const now = keptOf(b)
+  try {
+    if (JSON.stringify(now) !== JSON.stringify(await read($, kept))) await update($, kept, () => now, { lasts: 'transcript' })
+    isKeepFailed = false
+  } catch (error) {
+    if (!isKeepFailed) $.ui.log(`aidex-coordinator: a restart will lose the corrections of the pane: ${why(error)}`)
+    isKeepFailed = true
+  }
+})
+
 /** Who this session is: asked until it is known, then kept. */
 function identify($: EngineInterface): Promise<Who | null> {
   if (known !== null) return Promise.resolve(known)
   asking ??= who($)
     .then(async found => {
+      const before = await read($, kept)
       known = found
       if (found === null) return found
       const held = early
       early = []
       if (found.kind !== 'coordinator') return found
-      await update($, board, (b: Board) => held.reduce((out, r) => applyReport(out, r.text, found.events, r.at), b))
+      await update($, board, (b: Board) => held.reduce((out, r) => applyReport(out, r.text, found.events, r.at), restore(b, before)))
       await openPane($, found)
       return found
     })
@@ -113,6 +132,7 @@ function once(key: string, work: () => Promise<void>): Promise<void> {
 }
 
 async function redraw($: EngineInterface) {
+  await remember($)
   const now = await $.clock.now()
   const b = await read($, board)
   const count = view(b, now).entries.length
@@ -135,7 +155,9 @@ async function redraw($: EngineInterface) {
 async function readSessions($: EngineInterface) {
   const answer = await panel($, ['data', 'sessions'], 60_000)
   const now = await $.clock.now()
-  await update($, board, (b: Board) => applySweep(b, answer.sweep ?? answer, now))
+  // A resume inside the process empties the board and asks nobody who the session is.
+  const before = await read($, kept)
+  await update($, board, (b: Board) => applySweep(restore(b, before), answer.sweep ?? answer, now))
   await redraw($)
 }
 

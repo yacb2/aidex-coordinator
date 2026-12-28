@@ -38,6 +38,8 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   Each thing that waits stays until its own event settles it: a question by `POSTED`, `DONE`, the owner writing there or `set_rows`; a block also by
   `UPDATE`; the coordinator's own line by `set_rows` or the owner writing there. That line is the text of the row of its session: what the session asked
   before it is not drawn, and what it asks later is drawn under it.
+  What was settled and the coordinator's lines are kept with its conversation, so a restart that resumes it starts from them; a successor by
+  handoff starts without them.
   A session counts as closed when a list that was read whole no longer has it; `set_rows` with `null` takes its row away.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
   answer>`. A successor started from a handoff brief sends `RESUMED` at the end of its first turn if it sent none, and a report addressed to a

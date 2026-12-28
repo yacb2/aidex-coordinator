@@ -23,6 +23,12 @@ export type World = {
   windowFails: string
   whoFailures: number
   tagsWaits: number
+  /** What an earlier process of the coordinator left in the conversation, until this one writes it; null for none. */
+  kept: unknown
+  keeps: { value: unknown; lasts?: string }[]
+  keepFails: boolean
+  /** Milliseconds that each next read of what is kept takes. */
+  keptWaits: number[]
   runs: string[][]
   inits: { cwd?: string; env?: Record<string, string> }[]
   sends: { to: string; text: string }[]
@@ -57,11 +63,24 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     },
     whoWaits: 0, sweep: swept(), day: ownDay(), sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
-    todo: () => ({ closed: [] }), delivered: true, windowFails: '', whoFailures: 0, tagsWaits: 0,
+    todo: () => ({ closed: [] }), delivered: true, windowFails: '', whoFailures: 0, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
     runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
   const clock = mock.clock(on, { now: NOW })
+  const KEPT = { plugin: 'aidex-coordinator', key: 'kept' } as const
+  on('state.get', KEPT, async ($, e, next) => {
+    const out = await next(e)
+    const waits = w.keptWaits.shift() ?? 0
+    if (waits > 0) await clock.sleep(waits)
+    return w.kept === null || w.keeps.length > 0 ? out : { value: { value: { shape: 'kept-1', value: w.kept }, version: 0 } } as never
+  })
+  on('state.set', KEPT, async ($, e, next) => {
+    if (w.keepFails) return { deny: 'too long' }
+    const out = await next(e)
+    w.keeps.push({ value: e.value, lasts: e.lasts })
+    return out
+  })
   const whole = { isStdoutTruncated: false, isStderrTruncated: false }
   const ok = (value: unknown) => ({ value: { exitCode: 0, stdout: JSON.stringify(value), stderr: '', ...whole } })
   const bad = { value: { exitCode: 1, stdout: '', stderr: 'boom\n', isStdoutTruncated: false, isStderrTruncated: false } }

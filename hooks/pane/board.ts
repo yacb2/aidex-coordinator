@@ -1,11 +1,24 @@
 // What the pane holds and what it shows of it. No call on `$` here.
-import type { Board, DayView, Held, Item, Line, LineGroup, Listed, Marks } from '../../types'
+import type { Board, DayView, Held, Item, Kept, Line, LineGroup, Listed, Marks } from '../../types'
 import { clean, shorten, webHref } from './text'
 
 export const EMPTY: Board = {
   held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, day: null, dayError: null,
 }
 export const LINE_GROUPS: LineGroup[] = ['NEEDS_YOU', 'WORKING', 'WAITING_ON_OTHERS', 'IDLE', 'PARKED']
+
+/** What only this pane knows: the sweep reads all the rest again. */
+export const keptOf = ({ held, marks, lines, known }: Board): Kept => ({ held, marks, lines, known })
+
+/** A board that no sweep has filled is of a new process: it starts from what the last one kept. One that a reload of the plugin left is newer. */
+export function restore(board: Board, kept: Kept | null): Board {
+  // With names it was restored already: what was taken away since must not come back.
+  if (board.sweptAt !== null || board.known.length > 0 || kept === null) return board
+  const marks = { ...kept.marks }
+  for (const [name, own] of Object.entries(board.marks)) marks[name] = { ...marks[name], ...own }
+  const held = Object.entries(kept.held).filter(([, h]) => h.at > (marks[h.name]?.[classOf(h.kind)] ?? -1))
+  return { ...board, held: { ...Object.fromEntries(held), ...board.held }, marks, lines: { ...kept.lines, ...board.lines }, known: kept.known }
+}
 
 const said = (text: unknown) => clean(typeof text === 'string' ? shorten(text) : text)
 

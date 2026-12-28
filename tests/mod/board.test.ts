@@ -1,7 +1,7 @@
 // The pure rules of the pane: the pane is a union of items, and each item goes only by its own settling.
 import { expect, test } from 'claude-code/testing'
 
-import { EMPTY, age, applyDay, applyReport, applyRows, applySweep, view } from '../../hooks/pane/board'
+import { EMPTY, age, applyDay, applyReport, applyRows, applySweep, keptOf, restore, view } from '../../hooks/pane/board'
 import type { Entry } from '../../hooks/pane/board'
 import type { Board, Listed } from '../../types'
 import { shorten } from '../../hooks/pane/text'
@@ -514,4 +514,28 @@ test('what the owner wrote in one of two sessions settles nothing of the other',
     expect(texts(swept(EMPTY, sessions))).toEqual(['open'])
     expect(texts(swept(got(swept(EMPTY, [listed('a')]), '[a] PAGE-READY: heard', T(-9)), sessions))).toEqual(['open', 'heard'])
   }
+})
+
+test('a board that a sweep has filled is newer than the kept one; an empty one starts from it', () => {
+  const w = ITEMS.line()
+  const kept = keptOf(w.board)
+  const later = set(w.board, 'PARKED', T(-1))
+
+  expect(restore(later, kept)).toEqual(later)
+  // Settled since: a reload of the plugin does not bring it back.
+  const asked = ITEMS.page().board
+  const done = got(asked, '[a] DONE: x', T(-1))
+  expect(restore(done, keptOf(asked))).toEqual(done)
+  expect(restore(EMPTY, kept)).toEqual({ ...EMPTY, ...kept })
+  expect(restore(EMPTY, null)).toEqual(EMPTY)
+  // Heard while the kept one was read.
+  expect(texts(restore(got(EMPTY, '[b] NEEDS-OWNER: early'), kept)).sort()).toEqual(['LINE', 'early'])
+})
+
+test('what was settled before the kept board came back stays settled, and its other marks stay', () => {
+  const asked = got(set(EMPTY, 'PARKED', T(-20)), '[a] PAGE-READY: Q', T(-10))
+  const back = restore(got(EMPTY, '[a] DONE: x', T(-1)), keptOf(asked))
+
+  expect(back.held).toEqual({})
+  expect(back.marks.a).toEqual({ maybe: T(-20), question: T(-1), note: T(-1), block: T(-1) })
 })

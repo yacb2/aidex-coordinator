@@ -75,8 +75,11 @@ export type Board = {
   dayError: string | null
 }
 
+/** The part of the board that outlives the process of the coordinator. */
+export type Kept = Pick<Board, 'held' | 'marks' | 'lines' | 'known'>
+
 declare module 'claude-code' {
   interface PluginState {
-    'aidex-coordinator': { board: Shaped<Board> }
+    'aidex-coordinator': { board: Shaped<Board>; kept: Shaped<Kept | null> }
   }
 }

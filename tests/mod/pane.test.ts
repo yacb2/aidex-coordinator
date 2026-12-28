@@ -1,7 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { NOW, PANE, ownDay, report, screen, session, start, swept, world } from './world'
+import { EMPTY, applyReport, applyRows, applySweep, keptOf } from '../../hooks/pane/board'
+import type { Board } from '../../types'
+import { EVENTS, NOW, PANE, ownDay, report, screen, session, start, swept, world } from './world'
 
 const ask = (group: string, text: string, at: number) => ({ group, text, at })
 const at = (min: number) => NOW - min * 60_000
@@ -228,6 +230,122 @@ test('set_rows corrects a row, a newer report outranks it, and a wrong row is re
   await set(null)
 
   expect((await screen($)).text).not.toContain('newer')
+})
+
+// A process of the coordinator that ended left its corrections in the conversation; the next one starts from them.
+const old = (rows: Record<string, unknown>[], heard = '') => {
+  const board = applySweep(EMPTY, swept(session('shop#40'), session('robin'), session('gone')), at(60))
+  return keptOf((applyRows(applyReport(board, heard, EVENTS, at(50)), rows, at(40)) as { board: Board }).board)
+}
+
+test('what the coordinator settled or wrote is kept with the conversation, without the session list', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { sweep: swept(session('shop#40', { asks: [ask('owner', 'PAGE-READY: round 2', at(5))] })) })
+  await start($, clock)
+  await $.tool.call({ tool: 'mcp__aidex-coordinator__set_rows', rows: [{ session: 'shop#40', group: 'PARKED', line: 'answered' }] })
+  const count = w.keeps.length
+  await clock.advance(5 * 60_000)
+  const kept = (w.keeps.at(-1)!.value as { value: Record<string, any> }).value
+
+  expect(w.keeps).toHaveLength(count)
+  expect(w.keeps.every(k => k.lasts === 'transcript')).toBe(true)
+  expect(Object.keys(kept).sort()).toEqual(['held', 'known', 'lines', 'marks'])
+  expect(kept.lines['shop#40'].group).toBe('PARKED')
+  expect(kept.marks['shop#40'].question).toBe(NOW)
+})
+
+test('after a restart what was settled stays settled, a line keeps its words and a closed session its question', async ($, on) => {
+  const { clock } = world(on, 'coordinator', {
+    kept: old(
+      [{ session: 'shop#40', group: 'PARKED', line: 'answered' }, { session: 'robin', group: 'NEEDS_YOU', line: 'say yes or no' }],
+      '[gone] NEEDS-OWNER: a go for gone',
+    ),
+    sweep: swept(
+      session('shop#40', { status: 'parked', asks: [ask('owner', 'PAGE-READY: round 2', at(45))] }),
+      session('robin', { asks: [ask('owner', 'NEEDS-OWNER: raw words', at(45))] }),
+    ),
+  })
+  await start($, clock)
+  const { text } = await screen($)
+
+  expect(text).not.toContain('round 2')
+  expect(text).toContain('say yes or no')
+  expect(text).not.toContain('raw words')
+  expect(text).toContain('a go for gone')
+})
+
+test('after a restart what was asked later than the correction is drawn', async ($, on) => {
+  const { clock } = world(on, 'coordinator', {
+    kept: old([{ session: 'shop#40', group: 'PARKED', line: 'answered' }]),
+    sweep: swept(session('shop#40', { asks: [ask('owner', 'PAGE-READY: round 3', at(39))] })),
+  })
+  await start($, clock)
+
+  expect((await screen($)).text).toContain('round 3')
+})
+
+const setRow = ($: Engine, group: string, line: string) =>
+  $.tool.call({ tool: 'mcp__aidex-coordinator__set_rows', rows: [{ session: 'shop#40', group, line }] })
+
+test('what cannot be kept is logged once, and the row, the title and the answer go on', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', {
+    keepFails: true, sweep: swept(session('shop#40'), session('robin', { asks: [ask('owner', 'NEEDS-OWNER: a go', at(5))] })),
+  })
+  await start($, clock)
+  const out = await setRow($, 'NEEDS_YOU', 'say yes or no')
+  await clock.advance(5 * 60_000)
+
+  expect(JSON.stringify(out)).toContain('Set 1 rows.')
+  expect((await screen($)).text).toContain('say yes or no')
+  expect(w.opens.at(-1)!.title).toBe('Waiting on you · 2')
+  expect(w.logs.filter(l => l.includes('too long'))).toHaveLength(1)
+})
+
+test('of two changes at once, the newer is the one kept', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { sweep: swept(session('shop#40')) })
+  await start($, clock)
+  w.keptWaits = [2_000]
+  await $.session.receive(report('shop#40', '[shop#40] NEEDS-OWNER: a go'))
+  const later = setRow($, 'PARKED', 'answered')
+  await clock.advance(3_000)
+  await later
+  await clock.settle()
+
+  expect(JSON.stringify(w.keeps.at(-1)!.value)).toContain('answered')
+})
+
+test('a line taken away before the first sweep ends does not come back with it', async ($, on) => {
+  const { clock } = world(on, 'coordinator', {
+    kept: old([{ session: 'shop#40', group: 'NEEDS_YOU', line: 'say yes or no' }]), sweep: swept(session('shop#40')), sweepWaits: 5_000,
+  })
+  await start($, clock)
+  expect((await screen($)).text).toContain('say yes or no')
+  await $.tool.call({ tool: 'mcp__aidex-coordinator__set_rows', rows: [{ session: 'shop#40', group: null }] })
+  await clock.advance(6_000)
+
+  expect((await screen($)).text).not.toContain('say yes or no')
+})
+
+test('what comes back after the session is known, as at a resume inside the process, is taken by the next sweep', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { sweep: swept(session('shop#40')), sweepWaits: 5_000 })
+  await start($, clock)
+  w.kept = old([{ session: 'shop#40', group: 'NEEDS_YOU', line: 'say yes or no' }])
+  await clock.advance(6_000)
+
+  expect((await screen($)).text).toContain('say yes or no')
+})
+
+test('of two changes at once, the title counts the newer', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { sweep: swept(session('shop#40'), session('robin')) })
+  await start($, clock)
+  await $.session.receive(report('shop#40', '[shop#40] NEEDS-OWNER: a go'))
+  await clock.settle()
+  w.keptWaits = [2_000]
+  await $.session.receive(report('shop#40', '[shop#40] DONE: x'))
+  await clock.settle()
+  await $.session.receive(report('robin', '[robin] NEEDS-OWNER: another go'))
+  await clock.advance(3_000)
+
+  expect(w.opens.at(-1)!.title).toBe('Waiting on you · 1')
 })
 
 test('text of a session is only text, and a row opens its window', async ($, on) => {
