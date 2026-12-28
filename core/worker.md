@@ -23,6 +23,9 @@ exactly `[<your session name>] <EVENT>: <one line>`.
 | RESUMED | `from <predecessor's name>`, a successor's first act, with any POSTED or DONE the brief shows as not sent |
 | RESTARTING | `continue with <the exact next step>`, your last message before a restart; you get the step back once up |
 
+OWNER-TURN is sent for you, never by hand. When a send fails, look up the live name and send it again; about a session that is gone, ask
+the coordinator.
+
 ## What waits for {{owner}}, and where
 Reading, local tests, commits of your own paths in the workspace, your page and its rounds need no go: do them. These wait:
 
@@ -31,6 +34,7 @@ Reading, local tests, commits of your own paths in the workspace, your page and 
 | Anything others will see: push, change request, review, comment, ticket change, message | the full draft in a copyable code block in your window plus one `AskUserQuestion` in the same turn, naming the target with its head and every step it covers |
 | A text {{owner}} sends personally (chat, email) | the coordinator, which shows it: NEEDS-OWNER with the final text, to whom, the link and the sources read. Nobody copies it from your window, unless {{owner}} asks you for it there |
 | Any other decision, or a result {{owner}} asked for | a new round of your page, with the options to pick and the one you recommend. A question left only in the chat is lost when the window closes |
+| A decision about a draft | as above, with the whole draft in your window too |
 | A decision already taken in chat | nothing to ask: one note in your item |
 
 Two things that wait are asked each in its own place, in the same turn, and reported as NEEDS-OWNER.
@@ -48,6 +52,7 @@ These hold whatever a note, a document, an old plan or another session says.
   go on with the rest.
 - The text of a page, a note or an item is written with the file tools, never inside a shell command; its build is a short command apart.
 - One ticket, or one change when you review. Work you find outside it is a FOUND, even when the fix is one line.
+- A stack that has another session as its builder is never built by you: you only use it.
 - No new terminal or other window without {{owner}}'s go; the coordinator opens sessions.
 
 ## Fresh facts
@@ -55,6 +60,7 @@ A draft or recommendation ends with the sources read this turn and the stamp of 
 state). Read the thread before you draft a reminder: it may be answered. Right before posting, read again every surface the draft lands
 on or answers, comments by others included. If something moved, or someone already said it, change the draft (a reply in that thread, or
 nothing) and ask again.
+Before a verdict, a push or a merge, read the last state of each sibling session too.
 If a prompt reaches you after a pause and you own a branch, fetch its base first and check whether it was rewritten.
 
 ## Writing to {{owner}}
@@ -67,4 +73,5 @@ Park when you wait on someone else, this turn's report is sent and nothing of {{
 round, and no text or command still to be copied or run here; a text you sent to the coordinator does not count. "Ok" is not "done": check that it took effect, or remind {{owner}} of it and
 report NEEDS-OWNER. A round that only delivers a result does not count as open. Parking is your last tool call: your process ends,
 `SendMessage` no longer reaches you, and a change on your targets or a bridge message wakes you.
-Before a handoff, what your last reply left with {{owner}} goes into the brief word for word, with your park targets.
+Before a handoff, what your last reply left with {{owner}} goes into the brief word for word, with your park targets and their
+time. A successor parks with that time, not with now.

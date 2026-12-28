@@ -91,6 +91,12 @@ def load(path):
     return {**DEFAULTS, **checked(path), **local(path)[1]}
 
 
+def looked_in(key):
+    """(where an expression of launch_settings is looked for, the expression): 'work:' the references, 'folder:' the folder, else the name."""
+    m = re.match("(work|folder):", key)
+    return (m[1], key[m.end():]) if m else ("name", key)
+
+
 def checked(path):
     """What one file holds, or ProfileError."""
     try:
@@ -119,7 +125,7 @@ def checked(path):
         raise ProfileError(f"{path}: 'ports' takes port numbers from 1 to 65535")
     for pattern in given.get("launch_settings", {}):
         try:
-            re.compile(pattern)
+            re.compile(looked_in(pattern)[1])
         except re.error as e:
             raise ProfileError(f"{path}: 'launch_settings' has {pattern!r}, not a regular expression: {e}")
     if not all(re.fullmatch(r"[A-Z_][A-Z0-9_]*", k) for k in given.get("worker_env", {})):

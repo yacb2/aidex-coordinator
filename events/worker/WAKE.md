@@ -3,4 +3,5 @@ You were parked and something moved. Before you act:
 2. If you own a branch, fetch its base and check whether it was rewritten.
 3. Report to the coordinator: UPDATE, or NEEDS-OWNER if {{owner}} must act.
 A fix can be prepared and tested here. A push, a reply or a comment needs {{owner}}'s go in this window, with the full draft.
-If you still wait, park again, with the time of the newest thing you read.
+If you still wait, park again, with the time of the newest thing you read. After an action of your own there, read it again
+first: your action counts too.

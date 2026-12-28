@@ -253,6 +253,28 @@ class Launch(Base):
         self.assertEqual(self.open("--settings", "review.json")[1][4:6], ["--settings", str(self.tmp / "review.json")])
         self.refused("settings file is not there", name="gone x")
 
+    def test_the_settings_come_from_the_work_or_the_folder_where_an_expression_says_so(self):
+        for f in ("web.json", "acme.json", "review.json", "rest.json"):
+            (self.tmp / f).write_text("{}")
+        for d in ("web-wt-login", "api", "web-wt-login/docs"):
+            (self.tmp / d).mkdir()
+        (self.tmp / "web-link").symlink_to(self.tmp / "api")
+        given = lambda *flags, name=NAME: next((a.rsplit("/", 1)[1] for a in self.open(*flags, name=name)[1] if a.endswith(".json")), None)
+        self.profile(launch_settings={"folder:^web": "web.json", "work:^acme/shop#": "acme.json", "^review ": "review.json"})
+        for flags, want in [(("--folder", "web-wt-login"), "web.json"), (("--folder", "web-wt-login/"), "web.json"),
+                            (("--folder", str(self.tmp / "web-wt-login")), "web.json"), (("--folder", "web-link"), "web.json"),
+                            (("--work", "acme/shop#40"), "acme.json"), (("--work", "AC-13", "--work", "acme/shop#40"), "acme.json"),
+                            (("--folder", "web-wt-login", "--work", "acme/shop#40"), "web.json"),  # the order of the profile decides
+                            (("--folder", "web-wt-login/docs"), None), (("--folder", "api"), None), (("--work", "acme/shoe#4"), None), ((), None)]:
+            with self.subTest(flags=flags):
+                self.assertEqual(given(*flags), want)
+        self.assertEqual(given("--folder", "api", "--work", "AC-12", name="review shop#1"), "review.json")
+        self.profile(launch_settings={"work:(?i)^ACME/": "acme.json", f"folder:^{self.tmp.name}$": "web.json"})
+        self.assertEqual([given("--work", "acme/shop#40"), given(), given("--folder", "api")], ["acme.json", "web.json", None])
+        # One with no prefix is of the name alone, whatever else is given.
+        self.profile(launch_settings={"^(?!AC-12)": "web.json", "api": "acme.json", "": "rest.json"})
+        self.assertEqual(given("--folder", "api", "--work", "acme/shop#40"), "rest.json")
+
     def test_environment_and_folder(self):
         (self.tmp / "web/.context").mkdir(parents=True)
         self.profile(worker_marker="ACME_WORKER", worker_env={"TRACE": "a b=c", "ACME_WORKER": "ignored"})
@@ -282,7 +304,7 @@ class Launch(Base):
             self.assertEqual(self.open()[1][:4], ["--env", "DATA=/home/robin/data", "--env", "TRACE=a~b"])
 
     def test_a_wrong_profile_opens_nothing(self):
-        for value, word in [({"launch_settings": {"(": "x"}}, "regular expression"), ({"worker_env": {"a b": "x"}}, "in capitals"),
+        for value, word in [({"launch_settings": {"(": "x"}}, "regular expression"), ({"launch_settings": {"work:*shop": "x"}}, "regular expression"), ({"worker_env": {"a b": "x"}}, "in capitals"),
                             ({"worker_env": {"lower": "x"}}, "in capitals"), ({"related_command": "gh"}, "must be list")]:
             with self.subTest(value=value):
                 self.profile(**value)

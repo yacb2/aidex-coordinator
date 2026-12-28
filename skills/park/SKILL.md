@@ -25,7 +25,7 @@ The last tool call of the turn, alone:
 
 | Waits on | Words |
 |---|---|
-| a change or a ticket, one or more | `pr <owner/repo>#<n>`, `ticket <KEY>-<n>`, and `since`: the UTC time of the newest thing you read there, not now |
+| a change or a ticket, one or more | `pr <owner/repo>#<n>`, `ticket <KEY>-<n>`, and `since`: the UTC time of the newest thing you read there, not now. After an action of your own there read it again first: your action counts too, or it would wake you |
 | a date | `until <YYYY-MM-DDTHH:MM>`, local time |
 | a file that appears or changes | `file <absolute path>` |
 | only an answer from somebody | `message` |
@@ -34,6 +34,9 @@ They can go together. A message always wakes it. Name your siblings as targets t
 
 - **Exit 4** says what of the owner's is open. Ask it here, in the right place, and stay up. `--answered` only when it was settled
   elsewhere or it is a text that the coordinator shows.
+- **Any other exit but 0**: you are not parked, and the line says why. Exit 2 is the call: correct its words and call again. For the rest,
+  correct what is yours (a reference with a typo, a file that is gone) and call once more; if it fails again, stay up and send BLOCKED
+  with the command and the line. Do not end the process or leave a waiter in its place.
 - After `parked: ...`, end with one line for the owner: what it waits on and what wakes it. Start nothing else: the process ends with
   the turn. If the owner writes, or
   you ask something, before that, the park is dropped; park again when you are done.

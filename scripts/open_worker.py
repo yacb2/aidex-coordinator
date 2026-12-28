@@ -4,8 +4,8 @@
 Opens a worker from a first prompt written on the steps of skills/open/worker-prompt.md, or of worker-prompt.md in the project's own
 folder of texts. A worker in a folder with no profile gets this project's, by a variable. Refuses, opening nothing: a first line
 that is not the name, a step missing, empty or as in the template, a name in use, {{SIBLINGS}} with no reference to look for.
-{{SIBLINGS}} becomes the output of the profile's related_command, or the sessions that name the same work. The settings file comes from the name, by
-launch_settings. With no window_commands in the profile it prints the command for the owner to type.
+{{SIBLINGS}} becomes the output of the profile's related_command, or the sessions that name the same work. The settings file comes from the name, the
+--work references or the folder, by launch_settings. With no window_commands in the profile it prints the command for the owner to type.
 """
 import argparse
 import os
@@ -121,6 +121,15 @@ def references(name):
     return changes or re.findall(r"\b[A-Z][A-Z0-9]*-[0-9]+\b", name)[:1]
 
 
+def fits(key, args, project):
+    """Whether an expression of launch_settings is found where it is looked for."""
+    where, pattern = prof.looked_in(key)
+    # The folder as it was given: a link counts by its own name.
+    folder = os.path.normpath(os.path.join(project, os.path.expanduser(args.folder or ".")))
+    texts = {"name": [args.name], "work": args.work or [], "folder": [os.path.basename(folder)]}[where]
+    return any(re.search(pattern, t) for t in texts)
+
+
 def plan(args):
     """(profile, arguments of the window command, sessions)."""
     path = prof.path_of({})
@@ -149,7 +158,7 @@ def plan(args):
     text = text.replace("\t", "    ")
     if CONTROL.search(text):  # a window command may type the prompt in a terminal, where a control character is a key
         raise Refused(f"the prompt has a control character: {CONTROL.search(text)[0]!r}")
-    settings = args.settings or next((f for pattern, f in p["launch_settings"].items() if re.search(pattern, args.name)), "")
+    settings = args.settings or next((f for key, f in p["launch_settings"].items() if fits(key, args, project)), "")
     settings = prof.folder(path, settings)
     if settings and not os.path.isfile(settings):
         raise Refused(f"the settings file is not there: {settings}")
