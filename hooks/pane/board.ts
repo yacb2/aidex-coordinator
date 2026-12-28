@@ -81,19 +81,34 @@ const keep = (board: Board, item: Held): Board =>
 const fromSweep = (board: Board, item: Held): Board =>
   item.at <= (board.marks[item.name]?.[classOf(item.kind)] ?? -1) ? board : keep(board, item)
 
+/** Whether a line of the coordinator stands for what was asked: it is no older, and one that a
+ *  handoff brought stands only for what came in that same move and was under it before. */
+const covers = (line: Line, asked: { at: number | null; movedAt?: number; isBeside?: boolean }) =>
+  line.text !== '' && asked.at !== null && asked.at <= line.at &&
+  (line.movedAt === undefined ? (asked.movedAt ?? 0) <= line.at : asked.movedAt === line.movedAt && !asked.isBeside)
+
 /** What is open of a session goes to its successor, unless that one holds something of its kind: then it stays, and none is lost.
  *  The old name's transcript still has what went, so it is settled there. */
 function move(board: Board, from: string, to: string, now: number): Board {
   let out = board
-  for (const h of Object.values(board.held).filter(h => h.name === from)) {
+  const brought = board.lines[from]
+  // Newest first: of two copies of one question, the later is the one that goes.
+  for (const h of Object.values(board.held).filter(h => h.name === from).sort((x, y) => y.at - x.at)) {
     if (Object.values(out.held).some(o => o.name === to && o.kind === h.kind)) continue
-    out = settle(out, from, [classOf(h.kind)], now)
-    out = keep(out, { ...h, name: to, id: '', openedAt: null, movedAt: now })
+    // With its copy: heard by the name and read in one of two sessions with that name, it is one.
+    const others = Object.entries(out.held).filter(([, o]) => !(o.name === from && o.kind === h.kind && o.text === h.text))
+    out = { ...settle(out, from, [classOf(h.kind)], now), held: Object.fromEntries(others) }
+    out = keep(out, { ...h, name: to, id: '', openedAt: null, movedAt: now, isBeside: brought !== undefined && !covers(brought, h) })
   }
   if (out.lines[from] === undefined) return out
   const { [from]: line, ...lines } = out.lines
   const own = lines[to]
-  return { ...out, lines: own !== undefined && own.at >= line!.at ? lines : { ...lines, [to]: { ...line!, openedAt: null, movedAt: now } } }
+  // A line that is only counted takes no question of the coordinator's away.
+  const isKept = own !== undefined && (own.at >= line!.at || (own.group === 'NEEDS_YOU' && line!.group !== 'NEEDS_YOU'))
+  if (isKept) return { ...out, lines }
+  // What the successor held before is not under the line that comes now, also when both came at the same time.
+  const held = Object.entries(out.held).map(([k, h]) => [k, h.name === to && board.held[k] === h ? { ...h, isBeside: true } : h])
+  return { ...out, held: Object.fromEntries(held), lines: { ...lines, [to]: { ...line!, openedAt: null, movedAt: now } } }
 }
 
 export function applyReport(board: Board, text: string, events: Record<string, string>, now: number): Board {
@@ -288,7 +303,7 @@ export type View = {
 }
 
 /** One thing known of a session, before the things of one session are made one row. */
-type Fact = { name: string; id: string; kind: Kind; at: number | null; text: string; movedAt?: number; label?: string; badge?: string }
+type Fact = { name: string; id: string; kind: Kind; at: number | null; text: string; movedAt?: number; isBeside?: boolean; label?: string; badge?: string }
 
 const minutes = (ms: number) => Math.floor(ms / 60_000)
 const oldestFirst = (a: Entry, b: Entry) => (a.at ?? Infinity) - (b.at ?? Infinity)
@@ -368,10 +383,12 @@ export function view(board: Board, now: number): View {
   for (const f of needs) mark(f.name, f.id, 'needs')
   const held = Object.values(board.held)
   for (const h of held) {
-    // Heard by its name and read in one of two sessions with that name: it is one.
-    if (h.id === '' && held.some(o => o.id !== '' && o.name === h.name && o.kind === h.kind && o.text === h.text)) continue
+    // Heard by its name and read in one of two sessions with that name: it is one. With one session left, the newer of the two is.
+    const isPair = (byName.get(h.name) ?? []).length > 1
+    if (held.some(o => (o.id === '') !== (h.id === '') && o.name === h.name && o.kind === h.kind && o.text === h.text &&
+      (isPair || o.at === h.at ? h.id === '' : o.at > h.at))) continue
     const isBlock = h.kind === 'block'
-    const fact: Fact = { name: h.name, id: idOf(h.name, h.id), movedAt: h.movedAt, kind: isBlock ? 'blocked' : h.kind === 'PAGE-READY' ? 'page' : 'decision', at: h.at, text: h.text }
+    const fact: Fact = { name: h.name, id: idOf(h.name, h.id), movedAt: h.movedAt, isBeside: h.isBeside, kind: isBlock ? 'blocked' : h.kind === 'PAGE-READY' ? 'page' : 'decision', at: h.at, text: h.text }
     if (isClosed(h.name, h.at)) closed.push(fact)
     else {
       ;(isBlock ? blocked : needs).push(fact)
@@ -388,11 +405,8 @@ export function view(board: Board, now: number): View {
     return [...keys].map(([key, own]) => {
       const [name, id] = JSON.parse(key) as [string, string]
       const line = id === '' ? lines.find(([n]) => n === name)?.[1] : undefined
-      const covers = (f: Fact) => line !== undefined && line.text !== '' && f.label === undefined && f.kind !== 'blocked' &&
-        f.at !== null && f.at <= line.at &&
-        // A line that a handoff brought stands only for what came with it.
-        (line.movedAt === undefined ? (f.movedAt ?? 0) <= line.at : f.movedAt !== undefined && f.movedAt <= line.movedAt)
-      const drawn = own.filter(f => f.text !== '' && !covers(f)).sort((a, b) => Number(a.kind === 'blocked') - Number(b.kind === 'blocked') || (a.at ?? 0) - (b.at ?? 0))
+      const isCovered = (f: Fact) => line !== undefined && f.label === undefined && f.kind !== 'blocked' && covers(line, f)
+      const drawn = own.filter(f => f.text !== '' && !isCovered(f)).sort((a, b) => Number(a.kind === 'blocked') - Number(b.kind === 'blocked') || (a.at ?? 0) - (b.at ?? 0))
       const asked = own.filter(f => f.kind !== 'blocked')
       const times = (asked.length > 0 ? asked : own).flatMap(f => (f.at === null ? [] : [f.at]))
       const sessions = byName.get(name) ?? []

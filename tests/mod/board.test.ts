@@ -252,14 +252,24 @@ test('a handoff takes no question away when the successor already holds one of i
   const board = swept(got(third, '[a (3)] RESUMED: from a (2)', T(-3)), [listed('a (3)', { ownerAt: T(-5) })])
 
   expect([texts(board), closed(board)]).toEqual([['q2'], [['a', 'q1']]])
+
+  // One kind goes and the other stays.
+  const kinds = got(got(got(EMPTY, '[a] NEEDS-OWNER: q', T(-9)), '[a] PAGE-READY: p', T(-8)), '[a (2)] PAGE-READY: p2', T(-7))
+  expect(texts(got(kinds, '[a] HANDOFF: -> a (2)', T(-5))).sort()).toEqual(['p', 'p2', 'q'])
+  // So with two sessions of the old name.
+  const two = ['1', '2'].map(id => listed('a', { id, questions: [question('NEEDS-OWNER', `q${id}`, -9)] }))
+  expect(texts(got(swept(EMPTY, two), '[a] HANDOFF: -> a (2)')).sort()).toEqual(['q1', 'q2'])
+  // A question of one of them that was heard and read is one, and goes whole.
+  const once = got(swept(EMPTY, [two[0]!, listed('a', { id: '2' })]), '[a] NEEDS-OWNER: q1', T(-8))
+  expect(rows(got(once, '[a] HANDOFF: -> a (2)')).map(e => [e.title, ...said(e)])).toEqual([['a (2)', 'q1']])
 })
 
-test('a handoff does not put an old line over a newer one of the successor', () => {
+test('a handoff does not put an old line over a newer one of the successor, nor one that is only counted over what waits on the owner', () => {
   const both = swept(EMPTY, [listed('a'), listed('a (2)')])
   const lines = (first: number, second: number) => set(set(both, 'WORKING', T(first), 'a'), 'NEEDS_YOU', T(second), 'a (2)')
 
   expect(titles(got(lines(-9, -5), '[a (2)] RESUMED: from a'))).toEqual(['a (2)'])
-  expect(titles(got(lines(-5, -9), '[a (2)] RESUMED: from a'))).toEqual([])
+  expect(titles(got(lines(-5, -9), '[a (2)] RESUMED: from a'))).toEqual(['a (2)'])
 })
 
 test('two sessions with one name are two', () => {
@@ -356,6 +366,18 @@ test('what a handoff brings is not covered by a line the successor had, and a ne
   // Nor does the line it brings cover what the successor asked by itself.
   const asked = got(swept(EMPTY, [listed('a'), listed('a (2)')]), '[a (2)] NEEDS-OWNER: q2', T(-9))
   expect(texts(got(set(asked, 'NEEDS_YOU', T(-7)), '[a (2)] RESUMED: from a', T(-5)))).toEqual(['LINE', 'q2'])
+  // Nor does a second handoff, or a third, make it cover that question. A line set later does.
+  const second = got(got(set(asked, 'NEEDS_YOU', T(-7)), '[a (2)] RESUMED: from a', T(-5)), '[a (2)] HANDOFF: -> a (3)', T(-4))
+  expect(texts(second)).toEqual(['LINE', 'q2'])
+  expect(texts(got(second, '[a (4)] RESUMED: from a (3)', T(-3)))).toEqual(['LINE', 'q2'])
+  expect(texts(set(second, 'NEEDS_YOU', T(-3), 'a (3)', 'both'))).toEqual(['both'])
+  // A line that comes in a later move than the question does not stand for it.
+  const late = got(set(got(EMPTY, '[a (2)] NEEDS-OWNER: q', T(-9)), 'NEEDS_YOU', T(-7)), '[a (2)] HANDOFF: -> a (3)', T(-5))
+  expect(texts(got(late, '[a (3)] RESUMED: from a (2)', T(-4)))).toEqual(['LINE', 'q'])
+  expect(texts(got(late, '[a (3)] RESUMED: from a (2)', T(-5)))).toEqual(['LINE', 'q'])
+  // What the line did stand for stays under it through both.
+  const old = got(set(got(EMPTY, '[a] NEEDS-OWNER: q', T(-9)), 'NEEDS_YOU', T(-7)), '[a] HANDOFF: -> a (2)', T(-5))
+  expect(texts(got(old, '[a (2)] HANDOFF: -> a (3)', T(-4)))).toEqual(['LINE'])
 
   // The opening prompt is seen once, also under a line that is only counted.
   const working = got(set(swept(EMPTY, [listed('a')]), 'WORKING', T(-20)), '[a (2)] RESUMED: from a', T(-19))
@@ -380,6 +402,11 @@ test('one session is one row after another of its name closed, and when it close
   const second = listed('a', { id: '2', questions: [question('NEEDS-OWNER', 'third', -3)] })
   const both = got(swept(EMPTY, [first, second], T(-1)), '[a] NEEDS-OWNER: third', T(-1))
   expect(texts(swept(both, [first]))).toEqual(['q', 'third'])
+
+  // It asks the same again after a line: that is newer than the line.
+  const again = got(set(swept(alone, [first]), 'NEEDS_YOU', T(-7)), '[a] NEEDS-OWNER: q', T(-5))
+  expect(texts(again)).toEqual(['LINE', 'q'])
+  expect(texts(got(again, '[a] HANDOFF: -> a (2)', T(-4)))).toEqual(['LINE', 'q'])
 
   const gone = swept(set(ITEMS.question().board, 'NEEDS_YOU', T(-1)), [])
   expect([texts(gone), closed(gone)]).toEqual([['LINE'], []])

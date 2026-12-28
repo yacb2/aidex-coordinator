@@ -39,6 +39,8 @@ export type Held = {
   openedAt?: number | null
   /** When that handoff was heard: a line the successor already had says nothing of it. */
   movedAt?: number
+  /** The line that came with it did not stand for it, and still does not. */
+  isBeside?: boolean
 }
 
 /** Up to when what a session asked is settled, by class. */
