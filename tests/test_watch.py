@@ -248,7 +248,7 @@ class Waking(Base):
         self.record()
         self.bridge = []
         self.once()
-        self.assertEqual(self.launches, [])
+        self.assertEqual((self.launches, [c[0][1] for c in self.calls if c[0][0] == "/x/bridge"]), ([], ["address", "read"]))
         self.bridge = [{}, {}]
         self.once()
         self.assertIn("the bridge holds 2 message(s)", self.prompt())
@@ -295,14 +295,17 @@ class Waking(Base):
         self.assertTrue(self.once())
         self.assertEqual((second, len(self.launches)), ([False], 1))
 
-    def after_the_reads(self, then):
+    def gather_then(self, then):
         real = watch.gather
 
         def gather(*args):
             found = real(*args)
             then()
             return found
-        self.patch(watch, "gather", gather)
+        return gather
+
+    def after_the_reads(self, then):
+        self.patch(watch, "gather", self.gather_then(then))
 
     def test_a_record_that_changed_while_the_targets_were_read_is_left(self):
         self.record(until=[DUE])
@@ -318,6 +321,40 @@ class Waking(Base):
         self.assertIn("1 message(s) left for you here", self.prompt())
         self.turn()
         self.assertEqual(self.messages(), [])
+
+    def test_the_bridge_is_asked_again_before_the_launch(self):
+        due = f"the date {DUE} has come"
+        for label, first, second, until, expected in (
+                ("taken", [{}], [], [], None),
+                ("taken, a date past", [{}], [], [DUE], [due]),
+                ("one of two taken", [{}, {}], [{}], [], ["the bridge holds 1 message(s) for you"]),
+                ("came late", [], [{}], [DUE], ["the bridge holds 1 message(s) for you", due]),
+                ("the second read fails", [{}], None, [], ["the bridge holds 1 message(s) for you"]),
+                ("only the first read fails", None, [{}], [DUE], ["the bridge holds 1 message(s) for you", due])):
+            with self.subTest(label):
+                self.profile(bridge_client="/x/bridge")
+                (self.folder / "s1.waking").unlink(missing_ok=True)
+                self.record(until=until)
+                self.launches, self.bridge = [], first
+                with mock.patch.object(watch, "gather", self.gather_then(lambda: setattr(self, "bridge", second))):
+                    self.once()
+                if expected is None:
+                    self.assertEqual((self.launches, self.claim()), ([], None))
+                    self.assertFalse({"failures", "failed", "error", "retryAt"} & set(self.read()))
+                    continue
+                said = [line[2:] for line in self.prompt().split("\n") if line.startswith("- ")]
+                self.assertEqual(said, expected)
+                self.assertEqual("an empty box is normal" in self.prompt(), expected != [due])
+                self.assertNotIn("Not read this time", self.prompt())
+
+    def test_a_wake_that_the_bridge_took_back_keeps_the_snapshot(self):
+        self.profile(bridge_client="/x/bridge", ticket_command=["tickets"])
+        self.record(targets=[["ticket", "AC-12"]])
+        self.bridge = [{}]
+        self.after_the_reads(lambda: setattr(self, "bridge", []))
+        self.once()
+        self.assertEqual(self.launches, [])
+        self.assertTrue(self.read(suffix="seen")["states"])
 
     def starts_while_read(self, procs):
         self.stats = "50 S\n"
