@@ -32,6 +32,7 @@ DEFAULTS = {
     "related_command": [],
     "park_check": [],
     "day_command": [],
+    "status_command": [],
     "code_owners": [],
     "tracker_command": [],
     "ticket_command": [],
@@ -130,7 +131,7 @@ def checked(path):
             raise ProfileError(f"{path}: 'launch_settings' has {pattern!r}, not a regular expression: {e}")
     if not all(re.fullmatch(r"[A-Z_][A-Z0-9_]*", k) for k in given.get("worker_env", {})):
         raise ProfileError(f"{path}: 'worker_env' takes names of variables, in capitals")
-    for key in ("related_command", "park_check", "day_command", "tracker_command", "ticket_command", "claude_command", "todo_command"):
+    for key in ("related_command", "park_check", "day_command", "status_command", "tracker_command", "ticket_command", "claude_command", "todo_command"):
         if key in given:
             given[key] = [os.path.expanduser(a) for a in given[key]]
     if given.get("claude_command") == []:

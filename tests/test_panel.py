@@ -297,6 +297,62 @@ class Data(Base):
         self.assertIn("error", got["day"])
 
 
+class Status(Base):
+    def command(self, body):
+        self.profile(status_command=["sh", "-c", body, "status"])
+
+    def status(self):
+        return self.call("data", "status")["status"]
+
+    def test_who_says_whether_the_profile_has_one(self):
+        self.session(11, "c", "coordinator")
+        self.assertIs(self.call("who", "c")["status"], False)
+        self.command("true")
+        self.assertIs(self.call("who", "c")["status"], True)
+
+    def test_what_it_prints_is_passed_on_from_the_project_folder(self):
+        self.command('printf \'{"title": "TODAY", "rows": [], "dir": "%s", "args": "%s"}\' "$PWD" "$#"')
+        self.assertEqual(self.status(), {"title": "TODAY", "rows": [], "dir": str(self.project), "args": "0"})
+
+    def test_only_its_own_part_runs_it(self):
+        ran = self.tmp / "ran"
+        self.command(f"echo x >> '{ran}'; echo '{{}}'")
+        with mock.patch.object(panel, "run_script", lambda script: (1, "", "off")):
+            for part in ([], ["sessions"], ["day"]):
+                self.assertNotIn("status", self.call("data", *part))
+        self.assertFalse(ran.exists())
+        self.assertEqual(self.status(), {})
+        self.assertTrue(ran.exists())
+
+    def test_what_cannot_be_read_says_why(self):
+        for body, why in (('echo \'{"error": "no token"}\'; exit 1', "no token"), ('echo \'{"error": "no token"}\'', "no token"),
+                          ('echo \'{"rows": []}\'; echo boom >&2; exit 3', "boom"), ("exit 3", "status_command ended with 3"),
+                          ("echo not json", "status_command printed no JSON object"), ("echo '[1]'", "status_command printed no JSON object"),
+                          ("true", "status_command printed no JSON object")):
+            self.command(body)
+            self.assertEqual(self.status(), {"error": why}, body)
+        self.profile(status_command=[str(self.tmp / "nowhere")])
+        self.assertIn("nowhere", self.status()["error"])
+        self.profile()
+        self.assertEqual(self.status(), {"error": "the profile names no status_command"})
+
+    def test_at_the_limit_every_process_of_it_is_ended(self):
+        self.assertEqual(panel.STATUS_TIMEOUT, 60)
+        pid = self.tmp / "pid"
+        self.command(f"sleep 60 & echo $! > '{pid}'; wait")
+        with mock.patch.object(panel, "STATUS_TIMEOUT", 3):
+            self.assertEqual(self.status(), {"error": "status_command did not end in 3 s"})
+        child = int(pid.read_text())
+        for _ in range(50):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        os.kill(child, signal.SIGKILL)
+        self.fail("the process that the command started is alive")
+
+
 class Todo(Base):
     def command(self, body):
         self.profile(todo_command=["sh", "-c", body, "todo"])

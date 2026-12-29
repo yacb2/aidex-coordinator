@@ -3,11 +3,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applySweep, keptOf, restore, tags, view } from './pane/board'
-import type { Entry, Kind } from './pane/board'
-import { clean, webHref } from './pane/text'
+import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, keptOf, restore, tags, view } from './pane/board'
+import type { Entry, Kind, Section } from './pane/board'
+import { clean, linkLabel, webHref, wrapItems } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
-import type { Board, Kept, Who } from '../types'
+import type { Board, Kept, Status, StatusItem, Who } from '../types'
 
 const PANE = 'waiting'
 const TITLE = 'Waiting on you'
@@ -15,6 +15,8 @@ const COLUMNS = 80
 const SESSIONS_MS = 30_000
 const DAY_MS = 120_000
 const DAY_TIMEOUT_MS = 270_000 // above what panel.py gives day.py
+const STATUS_TIMEOUT_MS = 90_000 // above what panel.py gives status_command
+const LABEL_COLUMNS = 9
 const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
 // Keys of the person's theme, so that each reads on a dark and on a light one.
 const COLORS: Record<Kind, string> = {
@@ -23,7 +25,7 @@ const COLORS: Record<Kind, string> = {
 const OWNER_ORIGINS = ['composer', 'bridge']
 const TOOL = 'mcp__aidex-coordinator__'
 
-const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-4' })
+const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-5' })
 // Comes back with the conversation; the board ends with the process.
 const kept = atom({ plugin: 'aidex-coordinator', key: 'kept' } as const, null as Kept | null, { shape: 'kept-1' })
 
@@ -167,6 +169,13 @@ async function readDay($: EngineInterface) {
   await redraw($)
 }
 
+async function readStatus($: EngineInterface) {
+  const answer = await panel($, ['data', 'status'], STATUS_TIMEOUT_MS)
+  await update($, board, (b: Board) => applyStatus(b, answer.status ?? answer))
+  await redraw($)
+}
+
+const refreshStatus = ($: EngineInterface) => once('status', () => readStatus($))
 const refreshSessions = ($: EngineInterface) => once('sessions', () => readSessions($))
 const refreshDay = ($: EngineInterface) => once('day', () => readDay($))
 const tick = (key: string, work: () => Promise<void>) => (running[key] === undefined ? once(key, work) : undefined)
@@ -247,10 +256,12 @@ async function openPane($: EngineInterface, self: Who) {
   $.clock.every(SESSIONS_MS, () => void apart($, tick('sessions', () => readSessions($))))
   $.clock.every(DAY_MS, () => {
     void apart($, tick('day', () => readDay($)))
+    if (self.status) void apart($, tick('status', () => readStatus($)))
     if (self.todo) void apart($, tick('todo', () => checkTodos($)))
   })
   void apart($, refreshSessions($))
   void apart($, refreshDay($))
+  if (self.status) void apart($, refreshStatus($))
   if (self.todo) void apart($, once('todo', () => checkTodos($)))
 }
 
@@ -419,7 +430,7 @@ export const register: Register = on => {
     if (known?.kind !== 'coordinator') return next(e)
     const arg = e.args.trim()
     if (arg === 'refresh') {
-      await Promise.all([refreshSessions($), refreshDay($)])
+      await Promise.all([refreshSessions($), refreshDay($), ...(known.status ? [refreshStatus($)] : [])])
       return { text: 'Refreshed.' }
     }
     if (arg !== '') return { text: 'Usage: /waiting [refresh]' }
@@ -477,8 +488,17 @@ export const register: Register = on => {
       seen.add(key)
       return key
     }
+    const numbers = new Map(v.entries.map((entry, i) => [entry, i + 1]))
+    const numberColumns = String(v.entries.length).length + 2
+    const numbered = (entry: Entry) =>
+      numbers.has(entry) && (
+        <Box width={numberColumns} flexShrink={0}>
+          <Text dimColor>{`${numbers.get(entry)}`}</Text>
+        </Box>
+      )
     const lines = (entry: Entry) => (
       <Box>
+        {numbered(entry)}
         <Text color={COLORS[entry.kind]}>{'▌ '}</Text>
         <Box flexDirection="column" flexGrow={1} flexShrink={1}>
           <Box justifyContent="space-between">
@@ -493,13 +513,15 @@ export const register: Register = on => {
           {entry.parts.map(part => (
             <Text>{part.label === null ? part.text : `${part.label}: ${part.text}`}</Text>
           ))}
-          {entry.meta !== '' && <Text dimColor>{entry.meta}</Text>}
         </Box>
       </Box>
     )
+    const press = (entry: Entry) => {
+      const name = entry.session!
+      return entry.isParked ? sayHowToWake($, name) : launch($, [...script($, 'window.py'), 'attach', name], name)
+    }
     const row = (entry: Entry, i: number) => {
-      const { session, url, isParked } = entry
-      const press = (name: string) => (isParked ? sayHowToWake($, name) : launch($, [...script($, 'window.py'), 'attach', name], name))
+      const { session, url } = entry
       return (
         <Box flexDirection="column" marginBottom={1}>
           {session !== null ? (
@@ -507,7 +529,7 @@ export const register: Register = on => {
               key={keyOf(`open:${clean(session)}`, i)}
               label={entry.title}
               plain
-              onPress={() => press(session)}
+              onPress={() => press(entry)}
             >
               {lines(entry)}
             </Button>
@@ -515,34 +537,124 @@ export const register: Register = on => {
             <Box paddingLeft={1}>{lines(entry)}</Box>
           )}
           {url !== null && (
-            <Box paddingLeft={3}>
+            <Box paddingLeft={numbers.has(entry) ? 3 + numberColumns : 3}>
               <Button key={keyOf(`link:${url}`, i)} label={url} plain onPress={() => openUrl($, url)} />
             </Box>
           )}
         </Box>
       )
     }
-    const section = (kind: Kind, title: string, entries: Entry[]) => {
-      const head = ` ${title.toUpperCase()}  ${entries.length}  `
+    /** A row of a class of the day command: its number and text press to the session's window, without one to its link. */
+    const classRow = (entry: Entry, i: number) => {
+      const { session, url, since, minutes } = entry
+      const meta = [since === null ? null : `Waiting ${since}`, minutes === null ? null : `about ${minutes} min`]
+        .filter(p => p !== null)
+        .join(' · ')
+      const body = (
+        <Box>
+          {numbered(entry)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+            <Text>{entry.title}</Text>
+            {entry.note !== null && <Text color="warning">{entry.note}</Text>}
+            {meta !== '' && <Text dimColor>{meta}</Text>}
+          </Box>
+        </Box>
+      )
       return (
         <Box flexDirection="column">
-          <Text bold color={COLORS[kind]} wrap="truncate-end">
-            {head + '─'.repeat(Math.max(0, e.props.bodyColumns - 2 - head.length))}
-          </Text>
-          {entries.map(row)}
+          {session !== null ? (
+            <Button key={keyOf(`open:${clean(session)}`, i)} label={entry.title} plain onPress={() => press(entry)}>
+              {body}
+            </Button>
+          ) : url !== null ? (
+            <Button key={keyOf(`go:${url}`, i)} label={entry.title} plain onPress={() => openUrl($, url)}>
+              {body}
+            </Button>
+          ) : (
+            <Box paddingLeft={1}>{body}</Box>
+          )}
+          {url !== null && (
+            <Box paddingLeft={1 + numberColumns}>
+              <Button key={keyOf(`link:${url}`, i)} plain onPress={() => openUrl($, url)}>
+                <Text color="suggestion">{linkLabel(url)}</Text>
+              </Button>
+            </Box>
+          )}
         </Box>
       )
     }
+    /** A rule with `head` at its left, to the width of the body. */
+    const ruled = (head: string) => head + '─'.repeat(Math.max(0, e.props.bodyColumns - 2 - head.length))
+    const section = (kind: Kind, title: string, entries: Entry[]) => (
+      <Box flexDirection="column">
+        <Text bold color={COLORS[kind]} wrap="truncate-end">
+          {ruled(` ${title.toUpperCase()}  ${entries.length}  `)}
+        </Text>
+        {entries.map(row)}
+      </Box>
+    )
+    const lastClass = v.sections.filter(s => s.kind === 'app').length - 1
+    const dayClass = (s: Section, i: number) => (
+      <Box flexDirection="column" marginTop={1} marginBottom={i === lastClass ? 1 : 0}>
+        <Text bold color="success">{` ${[s.title, s.gloss].filter(p => p !== null && p !== '').join(' · ')}`}</Text>
+        {s.entries.map(classRow)}
+      </Box>
+    )
+    const valueColumns = Math.max(1, e.props.bodyColumns - 3 - LABEL_COLUMNS)
+    const painted = (item: StatusItem) =>
+      item.color === 'dim' ? <Text dimColor>{item.text}</Text> : <Text color={item.color ?? undefined}>{item.text}</Text>
+    const footer = ({ title, at, rows, error }: Status) => (
+      <Box flexDirection="column" marginTop={1}>
+        <Text color="subtle" wrap="truncate-end">
+          {ruled(` ─ ${title} `)}
+        </Text>
+        <Box flexDirection="column" paddingLeft={1}>
+          {error !== null && (
+            <Text dimColor wrap="truncate-end">
+              {error}
+            </Text>
+          )}
+          {rows.map(r => (
+            <Box>
+              <Box width={LABEL_COLUMNS} flexShrink={0}>
+                <Text bold>{clean(r.label, LABEL_COLUMNS - 1)}</Text>
+              </Box>
+              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                {wrapItems(r.items, valueColumns).map(line => (
+                  <Text>{line.flatMap((item, i) => (i === 0 ? [painted(item)] : [' · ', painted(item)]))}</Text>
+                ))}
+              </Box>
+            </Box>
+          ))}
+        </Box>
+        {at !== null && (
+          <Box justifyContent="flex-end">
+            <Text {...(now - at > DAY_STALE_MS ? { color: 'warning' } : { dimColor: true })}>
+              {`data ${Math.max(0, Math.floor((now - at) / 60_000))} min old`}
+            </Text>
+          </Box>
+        )}
+      </Box>
+    )
     const { working, waiting, parked, idle } = v.counts
+    // Inline, the frame fits the tree: there is no foot to push the block to.
+    const height = b.status !== null && e.props.placement !== 'inline' ? e.props.scroll.bodyRows : undefined
 
     return (
-      <Box flexDirection="column" paddingX={1}>
+      <Box flexDirection="column" paddingX={1} minHeight={height}>
         <Box flexDirection="column" paddingLeft={1}>
           {v.notices.map(notice => (
             <Text color="warning">{notice}</Text>
           ))}
         </Box>
-        {v.sections.map(s => section(s.kind, s.title, s.entries))}
+        {v.now !== null && (
+          <Box marginBottom={lastClass < 0 ? 1 : 0}>
+            <Text bold color="success" wrap="truncate-end">
+              {ruled(` ${v.now} `)}
+            </Text>
+          </Box>
+        )}
+        {v.sections.map((s, i) => (s.kind === 'app' ? dayClass(s, i) : section(s.kind, s.title, s.entries)))}
         {v.blocked.length > 0 && section('blocked', 'Blocked', v.blocked)}
         {v.closed.length > 0 && section('closed', 'Left open by closed sessions', v.closed)}
         <Box flexDirection="column" paddingLeft={1}>
@@ -553,6 +665,8 @@ export const register: Register = on => {
           {v.detached.length > 0 && <Text color="warning">{`NO WINDOW: ${v.detached.map(n => clean(n)).join(', ')}`}</Text>}
           <Text dimColor>{`working ${working} · waiting on others ${waiting} · parked ${parked} · idle ${idle}`}</Text>
         </Box>
+        {b.status !== null && <Box flexGrow={1} />}
+        {b.status !== null && footer(b.status)}
       </Box>
     )
   })

@@ -30,10 +30,15 @@ coordinator's messages and of its own wake. A report quoted inside another text 
 
 A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; in any other session it does nothing.
 
-- **Coordinator:** a pane "Waiting on you" beside the chat lists what waits on the owner, one row for each session, in sections with a colour each (your decision, page to read,
-  pull request, note; with a `day_command`, its own classes first), oldest first in each, then what is **Blocked** (the
-  coordinator's to clear, not counted in the title), then what closed sessions left open, not counted either, then how many work, wait on others, are parked or are idle. What could not be read is
-  named. A row opens its session's window or its web link; a parked one says how to wake it. `/waiting [refresh]` closes, opens or reads it
+- **Coordinator:** a pane "Waiting on you" beside the chat lists what waits on the owner under one **NOW** heading, which says how many things wait
+  and, when the rows of a `day_command` give minutes, how long they take. Under it come the classes of a `day_command`, each with its name and `gloss`
+  and its rows in the command's order, then the sections of sessions, one row for each session, with a colour each (your decision, page to read, pull
+  request, note), oldest first in each. One numbering runs through all of them. A row of a class shows its note, how long it has waited and the minutes
+  it takes, and a short link. After them, without numbers, come what is **Blocked** (the coordinator's to clear, not counted in the title) and what
+  closed sessions left open, not counted either, then how many work, wait on others, are parked or are idle. What could not be read is
+  named. A question that the day list names is drawn once, in its class. The row of its session stays when the list may not have all of it: a question
+  newer than the list, more questions than rows that name the session, a block, a park error, an open dialog, two live sessions with that name, or a
+  list with no time or that could not be read. A row opens its session's window or its web link; a parked one says how to wake it. `/waiting [refresh]` closes, opens or reads it
   again; the coordinator corrects a row with `set_rows`, and with a `todo_command` it has `add_todo` and `close_todo`.
   Each thing that waits stays until its own event settles it: a question by `POSTED`, `DONE`, the owner writing there or `set_rows`; a block also by
   `UPDATE`; the coordinator's own line by `set_rows` or the owner writing there. That line is the text of the row of its session: what the session asked
@@ -41,6 +46,8 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   What was settled and the coordinator's lines are kept with its conversation, so a restart that resumes it starts from them; a successor by
   handoff starts without them.
   A session counts as closed when a list that was read whole no longer has it; `set_rows` with `null` takes its row away.
+  With a `status_command`, a block at the foot of the pane shows what that command prints: a title, one row for each label with its items, and how old
+  the data is (in the warning colour after 10 minutes). It is read every 2 minutes and on `/waiting refresh`. When it cannot be read, one line says why.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
   answer>`. A successor started from a handoff brief sends `RESUMED` at the end of its first turn if it sent none, and a report addressed to a
   coordinator that handed off goes to the current one.
@@ -111,7 +118,8 @@ repository whose `.git` is elsewhere, which use their own). `job.py status` says
 | `worker_env` | `{}` | more environment variables for a worker, besides its marker; a `~` at the start of a value is expanded. A parked session wakes with them, and with nothing else of your shell: `ANTHROPIC_MODEL` here sets the model it wakes on, else it keeps the last one of its conversation |
 | `related_command` | `[]` | command that prints the work related to the references it gets (`shop#40`, `AC-12`); runs in the project folder. What it could not read it says in that same output, at its end: of more than 20 lines the prompt gets the first 15, the last 5 and how to see the rest |
 | `park_check` | `[]` | command that tells whether the owner has a pending step on the targets of a park, given as `pr <owner/repo>#<n>` and `ticket <KEY>-<n>`: exit 4 and its text refuse the park, 0 lets it, anything else is said and lets it |
-| `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails. The pane draws JSON with `at` and `classes` (`[{id, label, rows: [{text, session, url, since, minutes, note}]}]`) in its order; plain text is shown as it is |
+| `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails. The pane draws JSON with `at` and `classes` (`[{id, label, rows: [{text, session, url, since, minutes, note}]}]`) in its order; plain text is shown as it is. A class may have a `gloss`, a few words drawn after its name; a class with no rows is not drawn; `since` is shown as given, after "Waiting" |
+| `status_command` | `[]` | command for the block at the foot of the pane; runs in the project folder, with 60 s at most. It prints `{"title": "TODAY", "at": "<ISO time>", "rows": [{"label": "Tickets", "items": ["In progress 5", {"text": "SLA AC-31 5 h", "color": "error"}]}]}`, or `{"error": "..."}`. `title` is `STATUS` when left out; `color` is `error`, `warning`, `success`, `suggestion` or `dim`, and any other is ignored; a row with no items is left out, and a label longer than 8 characters is cut. Without it nothing is drawn |
 | `code_owners` | `[]` | GitHub accounts and organizations whose open changes `day` looks at, with `gh` |
 | `tracker_command` | `[]` | command that prints one line for each thing of the tracker that waits on the owner. A line may start with its UTC time (`2026-01-05T10:00:00Z`) and a tab, and one that then starts with `<session name>: ` is drawn in the row of that session |
 | `ticket_command` | `[]` | command that reads tickets for the watcher, called with `<KEY>-<n>... since <UTC time>Z`; prints one line per event, tab separated: kind (`state`, `issue_comment`), key, author, text, ticket, UTC time. It leaves out what the running account or a bot wrote, and always prints the `state` line. Exit 0 when it read everything, else 1. Without it, a session cannot park on a ticket |

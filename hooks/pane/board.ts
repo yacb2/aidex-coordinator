@@ -1,9 +1,9 @@
 // What the pane holds and what it shows of it. No call on `$` here.
-import type { Board, DayView, Held, Item, Kept, Line, LineGroup, Listed, Marks } from '../../types'
+import type { Board, DayView, Held, Item, Kept, Line, LineGroup, Listed, Marks, StatusColor, StatusItem } from '../../types'
 import { clean, shorten, webHref } from './text'
 
 export const EMPTY: Board = {
-  held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, day: null, dayError: null,
+  held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, day: null, dayError: null, status: null,
 }
 export const LINE_GROUPS: LineGroup[] = ['NEEDS_YOU', 'WORKING', 'WAITING_ON_OTHERS', 'IDLE', 'PARKED']
 
@@ -22,7 +22,7 @@ export function restore(board: Board, kept: Kept | null): Board {
 
 const said = (text: unknown) => clean(typeof text === 'string' ? shorten(text) : text)
 
-const DAY_STALE_MS = 10 * 60_000
+export const DAY_STALE_MS = 10 * 60_000
 const SWEEP_STALE_MS = 2 * 60_000
 const QUESTIONS = ['NEEDS-OWNER', 'PAGE-READY'] // the owner's
 const BLOCKS = ['BLOCKED', 'NEEDS-TOOL'] // the coordinator's
@@ -211,15 +211,17 @@ function appView(app: any): DayView {
     }
     for (const r of rows) {
       const session = typeof r.session === 'string' && r.session !== '' ? r.session : null
-      const minutes = typeof r.minutes === 'number' ? `about ${r.minutes} min` : null
       items.push({
         text: clean(r.text),
         label: str(c.label) ?? str(c.id),
+        gloss: str(c.gloss),
         named: [r.session, r.where].filter((n): n is string => typeof n === 'string'),
         session,
         url: webHref(r.url),
         at: null,
-        meta: [str(r.since), minutes, str(r.note)].filter(p => p !== null).join(' · '),
+        note: str(r.note),
+        since: str(r.since),
+        minutes: typeof r.minutes === 'number' ? r.minutes : null,
       })
     }
   }
@@ -241,15 +243,42 @@ export function applyDay(board: Board, answer: unknown): Board {
       items: (day.rows as any[]).map(r => ({
         text: r.where === TRACKER ? unquoted(r.text) : clean(r.text),
         label: clean(r.where),
+        gloss: null,
         named: [],
         session: null,
         url: webHref(r.url),
         at: typeof r.at === 'number' ? r.at : null,
-        meta: '',
+        note: null,
+        since: null,
+        minutes: null,
       })),
     }
   }
   return view === null ? { ...board, dayError: clean(day?.error) || 'no answer' } : { ...board, day: view, dayError: null }
+}
+
+const STATUS_TITLE = 'STATUS'
+const STATUS_COLORS: StatusColor[] = ['error', 'warning', 'success', 'suggestion', 'dim']
+
+function statusItem(value: unknown): StatusItem[] {
+  const { text, color } = (typeof value === 'string' ? { text: value } : (value ?? {})) as { text?: unknown; color?: unknown }
+  const said = clean(text)
+  return said === '' ? [] : [{ text: said, color: STATUS_COLORS.includes(color as StatusColor) ? (color as StatusColor) : null }]
+}
+
+/** What a status_command printed, or why there is nothing to show of it. A row with no item is left out. */
+export function applyStatus(board: Board, answer: unknown): Board {
+  const given = answer as { error?: unknown; title?: unknown; at?: unknown; rows?: unknown } | null
+  if (given?.error !== undefined || !Array.isArray(given?.rows)) {
+    const error = clean(given?.error) || 'status_command printed no rows'
+    return { ...board, status: { title: board.status?.title ?? STATUS_TITLE, at: null, rows: [], error } }
+  }
+  const rows = (given.rows as any[]).flatMap(row => {
+    const items = Array.isArray(row?.items) ? (row.items as unknown[]).flatMap(statusItem) : []
+    return items.length > 0 ? [{ label: clean(row.label), items }] : []
+  })
+  const at = typeof given.at === 'string' ? Date.parse(given.at) : NaN
+  return { ...board, status: { title: clean(given.title) || STATUS_TITLE, at: Number.isNaN(at) ? null : at, rows, error: null } }
 }
 
 export function applyRows(board: Board, rows: unknown, now: number): { board: Board; text: string } | { error: string } {
@@ -291,18 +320,22 @@ export type Entry = {
   at: number | null
   badge: string | null
   parts: { label: string | null; text: string }[]
-  meta: string
+  note: string | null
+  since: string | null
+  minutes: number | null
   session: string | null
   url: string | null
   isParked: boolean
 }
 
-export type Section = { kind: Kind; title: string; entries: Entry[] }
+export type Section = { kind: Kind; title: string; gloss: string | null; entries: Entry[] }
 
 const TITLES: [Kind, string][] = [['decision', 'Your decision'], ['page', 'Page to read'], ['change', 'Pull request'], ['note', 'Note']]
 
 export type View = {
   notices: string[]
+  /** The heading over all of `sections`, or null with nothing in them. */
+  now: string | null
   /** What waits on the owner, by section; `entries` are the same, in one list. */
   sections: Section[]
   entries: Entry[]
@@ -365,7 +398,7 @@ export function view(board: Board, now: number): View {
     const isChange = !day!.isApp && !isNote
     items.push({
       title: isChange ? (i.label ?? '') : i.text, kind: day!.isApp ? 'app' : isNote ? 'note' : 'change', at: i.at, badge: null,
-      parts: isChange ? [{ label: null, text: i.text }] : [], meta: i.meta, session: i.session, url: i.url,
+      parts: isChange ? [{ label: null, text: i.text }] : [], note: i.note, since: i.since, minutes: i.minutes, session: i.session, url: i.url,
       isParked: sessions.length > 0 && sessions.every(isParked),
     })
   }
@@ -409,15 +442,28 @@ export function view(board: Board, now: number): View {
     }
   }
 
+  /** A session whose every question the day list names is drawn there alone. In doubt it stays: a double is better than a lost question. */
+  const isInList = (name: string, facts: Fact[], line: Line | undefined): boolean => {
+    if (listAt === null || (byName.get(name)?.length ?? 0) > 1) return false
+    // A block, a dialog, a park error or a maybe is no question that the list could name.
+    if (facts.some(f => f.kind === 'blocked' || f.badge !== undefined || f.label !== undefined)) return false
+    const times = [...facts.map(f => f.at), ...(line === undefined ? [] : [line.at])]
+    // No time, or 0 as the sweep's is kept, cannot be told older than the list.
+    if (!times.every(at => at !== null && at > 0 && at <= listAt)) return false
+    const open = line === undefined ? facts.length : 1 + facts.filter(f => !covers(line, f)).length
+    return open <= day!.items.filter(i => i.named.includes(name)).length
+  }
+
   /** One row for each session: under a line of the coordinator, only what came after it is drawn, and what is no question of the session's. */
   const rowsOf = (facts: Fact[], isGoneNow: boolean): Entry[] => {
     const lines = Object.entries(board.lines).filter(([name, l]) => l.group === 'NEEDS_YOU' && isClosed(name, l.at) === isGoneNow)
     const keys = new Map<string, Fact[]>()
     for (const f of facts) keys.set(JSON.stringify([f.name, f.id]), [...(keys.get(JSON.stringify([f.name, f.id])) ?? []), f])
     for (const [name] of lines) if (!keys.has(JSON.stringify([name, '']))) keys.set(JSON.stringify([name, '']), [])
-    return [...keys].map(([key, own]) => {
+    return [...keys].flatMap(([key, own]) => {
       const [name, id] = JSON.parse(key) as [string, string]
       const line = id === '' ? lines.find(([n]) => n === name)?.[1] : undefined
+      if (!isGoneNow && isInList(name, own, line)) return []
       const isCovered = (f: Fact) => line !== undefined && f.label === undefined && f.kind !== 'blocked' && covers(line, f)
       const drawn = own.filter(f => f.text !== '' && !isCovered(f)).sort((a, b) => Number(a.kind === 'blocked') - Number(b.kind === 'blocked') || (a.at ?? 0) - (b.at ?? 0))
       const asked = own.filter(f => f.kind !== 'blocked')
@@ -433,7 +479,8 @@ export function view(board: Board, now: number): View {
           ...(line !== undefined && line.text !== '' ? [{ label: null, text: line.text }] : []),
           ...drawn.map(f => ({ label: f.label ?? (f.kind === 'blocked' && !isAlone ? 'Blocked' : null), text: f.text })),
         ],
-        meta: '', session: isGoneNow ? null : name, url: null, isParked: sessions.length > 0 && sessions.every(isParked),
+        note: null, since: null, minutes: null, session: isGoneNow ? null : name, url: null,
+        isParked: sessions.length > 0 && sessions.every(isParked),
       }
     })
   }
@@ -462,16 +509,21 @@ export function view(board: Board, now: number): View {
   for (const [n, i] of (day?.items ?? []).entries()) {
     if (!day!.isApp) break
     const title = i.label ?? ''
-    if (sections.at(-1)?.title === title) sections.at(-1)!.entries.push(items[n]!)
-    else sections.push({ kind: 'app', title, entries: [items[n]!] })
+    const last = sections.at(-1)
+    if (last?.title === title && last.gloss === i.gloss) last.entries.push(items[n]!)
+    else sections.push({ kind: 'app', title, gloss: i.gloss, entries: [items[n]!] })
   }
   const listed = [...rows, ...items.filter(i => i.kind !== 'app').sort(oldestFirst)]
   for (const [kind, title] of TITLES) {
     const own = listed.filter(e => e.kind === kind)
-    if (own.length > 0) sections.push({ kind, title, entries: own })
+    if (own.length > 0) sections.push({ kind, title, gloss: null, entries: own })
   }
   const entries = sections.flatMap(s => s.entries)
   const stuck = rows.filter(e => e.kind === 'blocked')
+  const timed = entries.flatMap(e => (e.minutes === null ? [] : [e.minutes]))
+  const total = timed.length > 0 ? ` · about ${timed.reduce((sum, m) => sum + m, 0)} min` : ''
+  const waits = entries.length === 1 ? '1 thing waits' : `${entries.length} things wait`
+  const heading = entries.length > 0 ? `NOW · ${waits} on you${total}` : null
 
   const notices: string[] = []
   if (board.sweepError !== null) notices.push(`Sessions could not be read: ${board.sweepError}`)
@@ -494,7 +546,7 @@ export function view(board: Board, now: number): View {
     : 'Nothing waits on you'
   const detached = board.detached.filter(n => groups[n] !== 'waiting' && groups[n] !== 'parked')
 
-  return { notices, sections, entries, blocked: stuck, closed: gone, lines, counts, detached, empty, groups }
+  return { notices, now: heading, sections, entries, blocked: stuck, closed: gone, lines, counts, detached, empty, groups }
 }
 
 const TAGS: Record<Group, string> = { needs: 'YOU', blocked: 'WAIT', working: 'WORK', waiting: 'WAIT', parked: '', idle: '' }
