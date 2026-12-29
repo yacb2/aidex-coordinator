@@ -51,4 +51,4 @@ A parked session has no process, so `SendMessage` finds nobody.
 - One more thing to wait on: `park.py related "<exact name>" pr <owner/repo>#<n>`.
 - A session that said `parked` and that the sweep still lists as live was not parked: `park.log` says why. It is in the profile's
   `parked_folder`, else in `tmp/coordinator-parked` in Claude Code's folder.
-- It wakes with no window: when it needs the owner, attach one.
+- It wakes with no window. When it asks for the owner, the pane of the coordinator opens one.

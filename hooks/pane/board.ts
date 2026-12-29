@@ -275,6 +275,8 @@ export function applyRows(board: Board, rows: unknown, now: number): { board: Bo
   return { board: out, text: `Set ${rows.length} rows.${note}` }
 }
 
+export type Ask = { id: string; name: string; question: number; dialog: number; where: 'window' | 'none' | 'parked' }
+
 type Group = 'needs' | 'blocked' | 'working' | 'waiting' | 'parked' | 'idle'
 type Counted = Exclude<Group, 'needs' | 'blocked'>
 
@@ -507,4 +509,17 @@ export function age(at: number | null, now: number): string {
   if (at === null) return ''
   const min = Math.max(0, minutes(now - at))
   return min < 60 ? `${min} min ago` : min < 48 * 60 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} d ago`
+}
+
+/** What each session itself asks of the owner, for scripts/attend.py. A guess ("maybe") and a line of the coordinator open no window, and
+ *  a name that two sessions have says no one window. A parked one is told too: its window went with the park, not by the owner. */
+export function asksOf(board: Board): Ask[] {
+  return board.sessions.flatMap(s => {
+    if (s.id === null || board.sessions.filter(o => o.name === s.name).length > 1) return []
+    const times = Object.values(board.held).filter(h => h.name === s.name && classOf(h.kind) === 'question').map(h => h.at)
+    const dialog = s.status === 'waiting' ? (s.updatedAt ?? 0) : 0
+    if (times.length === 0 && dialog === 0) return []
+    const where = isParked(s) ? 'parked' : board.detached.includes(s.name) ? 'none' : 'window'
+    return [{ id: s.id, name: s.name, question: Math.max(0, ...times), dialog, where }]
+  })
 }

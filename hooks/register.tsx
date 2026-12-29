@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applySweep, keptOf, restore, tags, view } from './pane/board'
+import { EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applySweep, asksOf, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Kind } from './pane/board'
 import { clean, webHref } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
@@ -15,6 +15,7 @@ const COLUMNS = 80
 const SESSIONS_MS = 30_000
 const DAY_MS = 120_000
 const DAY_TIMEOUT_MS = 270_000 // above what panel.py gives day.py
+const ATTEND_TIMEOUT_MS = 600_000 // several windows, one after the other
 const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
 // Keys of the person's theme, so that each reads on a dark and on a light one.
 const COLORS: Record<Kind, string> = {
@@ -159,6 +160,19 @@ async function readSessions($: EngineInterface) {
   const before = await read($, kept)
   await update($, board, (b: Board) => applySweep(restore(b, before), answer.sweep ?? answer, now))
   await redraw($)
+  void apart($, tick('attend', () => attend($)))
+}
+
+/** A session that asks for the owner and has no window gets one. */
+async function attend($: EngineInterface) {
+  const b = await read($, board)
+  if (b.sweepError !== null) return
+  const asks = asksOf(b)
+  if (asks.length === 0) return
+  const out = await run($, [...script($, 'attend.py'), JSON.stringify(asks)], ATTEND_TIMEOUT_MS)
+  if (out.exitCode !== 0) throw new Error(`windows not looked at: ${lastLine(out.stderr) ?? `exit ${out.exitCode}`}`)
+  const failed: Record<string, string> = JSON.parse(out.stdout).failed ?? {}
+  for (const [name, reason] of Object.entries(failed)) $.ui.log(`aidex-coordinator: no window for ${clean(name)}: ${clean(reason)}`)
 }
 
 async function readDay($: EngineInterface) {

@@ -72,8 +72,10 @@ procedure did not arrive:
 - NEEDS-TOOL: reopen it with the tool. BLOCKED: say what is missing and from whom.
 - UPDATE, OWNER-TURN: fix what you show; tell {{owner}} only what needs a person.
 
-A parked worker has no process: reach it by the bridge, never with `SendMessage`. The message wakes it with no window; it gets one when it
-needs {{owner}}, so when you pass it an order say that the window will come. What the bridge brings you arrives by itself: arm no waiter.
+A parked worker has no process: reach it by the bridge, never with `SendMessage`. The message wakes it with no window. Your pane opens one,
+once for each NEEDS-OWNER, PAGE-READY or dialog of a live session with none. Attach by hand only one that you gave a NEEDS_YOU line for
+another reason, or that {{owner}} asks to see: another with no window is one that {{owner}} closed, waits for the screen or could not be
+opened. When you pass a parked one an order, say that the window will come. What the bridge brings you arrives by itself: arm no waiter.
 Related workers are told about each other once and then talk directly; you carry only a FOUND for another session and a decision that
 changes another's work.
 

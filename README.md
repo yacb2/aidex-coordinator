@@ -41,6 +41,9 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   What was settled and the coordinator's lines are kept with its conversation, so a restart that resumes it starts from them; a successor by
   handoff starts without them.
   A session counts as closed when a list that was read whole no longer has it; `set_rows` with `null` takes its row away.
+  A live session that asks for the owner (a question, a page, an open dialog) and has no window gets one, in about half a minute and once for
+  each ask: one that the owner closed comes back when that session asks again. A line of the coordinator opens none. Nothing opens while the
+  screen is locked; it opens after the unlock. It needs `window_commands`, and `tiler_space` for the new window not to take the keyboard.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
   answer>`. A successor started from a handoff brief sends `RESUMED` at the end of its first turn if it sent none, and a report addressed to a
   coordinator that handed off goes to the current one.

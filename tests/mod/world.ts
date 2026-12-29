@@ -21,6 +21,8 @@ export type World = {
   todo: (args: string[]) => unknown
   delivered: boolean
   windowFails: string
+  /** The sessions whose window attend.py could not bring, and why. */
+  attendFails: Record<string, string>
   whoFailures: number
   tagsWaits: number
   /** What an earlier process of the coordinator left in the conversation, until this one writes it; null for none. */
@@ -63,7 +65,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     },
     whoWaits: 0, sweep: swept(), day: ownDay(), sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
-    todo: () => ({ closed: [] }), delivered: true, windowFails: '', whoFailures: 0, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
+    todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
     runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
@@ -89,6 +91,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     w.runs.push(argv)
     w.inits.push(e.init ?? {})
     if (w.windowFails && String(argv[2]).endsWith('/window.py')) return { value: { ...bad.value, stderr: w.windowFails + '\n' } }
+    if (String(argv[2]).endsWith('/attend.py')) return ok({ opened: [], failed: w.attendFails, locked: false })
     if (argv[0] === 'sh' && w.tagsWaits > 0) await clock.sleep(w.tagsWaits)
     if (!String(argv[2]).endsWith('/panel.py')) return ok('')
     const [verb, ...args] = argv.slice(3)
