@@ -6,6 +6,7 @@ folder of texts. A worker in a folder with no profile gets this project's, by a 
 that is not the name, a step missing, empty or as in the template, a name in use, {{SIBLINGS}} with no reference to look for.
 {{SIBLINGS}} becomes the output of the profile's related_command, or the sessions that name the same work. The settings file comes from the name, the
 --work references or the folder, by launch_settings. With no window_commands in the profile it prints the command for the owner to type.
+It says `opened` once the session is up, not when the window is.
 """
 import argparse
 import os
@@ -14,6 +15,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -30,7 +32,10 @@ STEP = re.compile(r"(?:#{1,6}\s+)?(\d+)\.\s+(?=\*\*)")
 NUMBERED = re.compile(r"^(?:#{1,6}\s+)?\d+[.)]\s", re.M)
 LABEL = re.compile(r"\*\*[^*\n]*:\*\*|\*\*[^*\n]+\*\*:")
 REFERENCE = re.compile(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+", re.A)
+LOOKS, PAUSE = 11, 3  # looks for the new session, and seconds between two: under load Claude Code takes a while to register
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
+
+SLEEP = time.sleep
 
 
 class Refused(Exception):
@@ -195,6 +200,21 @@ def waiting(sessions, own):
             yield f"{s['name']}: {own.get(r['event'], r['event'])}: {r['body']}"
 
 
+def up(name):
+    """'' once a live session has that name, else why nobody can say that it opened. The window command only says that it asked for a
+    window: one that opened in another terminal, or that waits at a question of its own, starts no session."""
+    seen = None
+    for attempt in range(LOOKS):
+        if attempt:
+            SLEEP(PAUSE)
+        seen = window.look("sweep.py", name)
+        if seen and any(s["name"] == name and s["status"] not in ("parked", "waking") for s in seen["sessions"]):
+            return ""
+    if seen is None:
+        return "the sweep failed, so nobody knows whether the session is up"
+    return f"the window command ended well, but no session called {name!r} is up after {(LOOKS - 1) * PAUSE} s"
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="open_worker.py")
     ap.add_argument("name")
@@ -218,7 +238,10 @@ def main(argv):
         print(f"to type in a terminal, this project opens no windows:\n{typed}")
     else:
         code = window.main(["open", *command])
-        print(f"opened: {args.name}" if code == 0 else f"the window command failed with {code}")
+        why = f"the window command failed with {code}" if code else up(args.name)
+        if why and not code:
+            code, why = 1, f"not confirmed: {why}. Look at the window and at the sweep; do not open it again before, it could be two"
+        print(why or f"opened: {args.name}")
     for line in waiting(sessions, p["event_names"]):
         print(f"still waits on the owner: {line}")
     return code

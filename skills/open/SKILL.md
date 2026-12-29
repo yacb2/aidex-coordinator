@@ -24,7 +24,8 @@ One worker, one ticket, review or task. Work that needs a page, a second round o
        python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/open_worker.py" "<name>" --prompt-file <file> [--folder <dir>] [--work <reference>]
 
    `--dry-run` shows what it would run. `refused` says what to correct: correct it, do not open the session in another way. When it
-   prints a command instead of `opened`, give the owner that command to type.
+   prints a command instead of `opened`, give the owner that command to type. `not confirmed` says that a window was asked for and no
+   session is up: look at that window and at the sweep before you do anything else, a second try could open two.
 5. **Several:** one at a time, two seconds apart. Before many at once, look at who holds the shared things they will need.
 6. **After.** Tell each live sibling once, with a RELATED report that names the new session. Say in one line what you opened, and
    name what the script lists as `still waits on the owner`.

@@ -40,7 +40,8 @@ class Base(unittest.TestCase):
         (self.tmp / "win").mkdir()
         (self.tmp / "win/open.sh").write_text(f'for a in "$@"; do printf "%s\\0" "$a"; done > "{self.tmp}/opened"\n')
         self.sessions, self.unreadable = [], []
-        for p in (mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.tmp)}), mock.patch.object(ow.window, "look", self.look)):
+        self.starts, self.slept = 0, []  # looks after the window command until the session is up; None: it never is
+        for p in (mock.patch.object(ow, "SLEEP", self.slept.append, create=True), mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.tmp)}), mock.patch.object(ow.window, "look", self.look)):
             p.start()
             self.addCleanup(p.stop)
         self.profile()
@@ -49,6 +50,9 @@ class Base(unittest.TestCase):
         if self.sessions is None or names and self.sessions == "only the first look":
             return None
         listed = self.sessions if isinstance(self.sessions, list) else []
+        if names and (self.tmp / "opened").exists() and self.starts is not None:
+            self.starts -= 1
+            listed = [*listed, *([session(*names)] if self.starts < 0 else [])]
         return {"sessions": [s for s in listed if not names or s["name"] in names], "unreadable": self.unreadable}
 
     def profile(self, **value):
@@ -314,6 +318,36 @@ class Launch(Base):
         code, opened, out = self.open("--dry-run")
         self.assertEqual((code, opened), (0, None))
         self.assertIn("AIDEX_COORDINATOR_WORKER=hub", out)
+
+    def test_a_window_with_no_session_is_not_opened(self):
+        self.starts = None
+        code, opened, out = self.open()
+        self.assertEqual((code, opened[-2]), (1, NAME))
+        self.assertNotIn("opened: ", out)
+        self.assertIn(f"no session called {NAME!r} is up", out)
+        self.assertIn("do not open it again", out)
+        self.assertGreaterEqual(sum(self.slept), 20)
+
+    def test_a_session_that_takes_a_while_is_opened(self):
+        self.starts = 3
+        code, _, out = self.open()
+        self.assertEqual((code, out, len(self.slept)), (0, f"opened: {NAME}\n", 3))
+
+    def test_one_that_is_parked_or_named_almost_the_same_is_not_the_new_one(self):
+        self.starts = None
+        for other in (session(NAME, "parked"), session(NAME + " (2)")):
+            with self.subTest(other["name"], status=other["status"]):
+                real = self.look
+                with mock.patch.object(ow.window, "look", lambda script, *names: {"sessions": [other], "unreadable": []}
+                                       if names and (self.tmp / "opened").exists() else real(script, *names)):
+                    self.assertEqual(self.open()[0], 1)
+
+    def test_a_sweep_that_fails_after_the_window_says_that_nobody_knows(self):
+        real = self.look
+        with mock.patch.object(ow.window, "look", lambda script, *names: None if (self.tmp / "opened").exists() else real(script, *names)):
+            code, _, out = self.open()
+        self.assertEqual(code, 1)
+        self.assertIn("the sweep failed", out)
 
     def test_a_window_command_that_fails(self):
         (self.tmp / "win/open.sh").write_text("exit 7")
