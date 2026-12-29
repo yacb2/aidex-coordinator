@@ -285,16 +285,17 @@ export function applyRows(board: Board, rows: unknown, now: number): { board: Bo
   if (!Array.isArray(rows) || rows.length === 0) return { error: 'rows must be a non-empty array' }
   let out = board
   for (const [i, row] of rows.entries()) {
-    const { session, group, line } = (row ?? {}) as Record<string, unknown>
+    const { session, group, line, missing } = (row ?? {}) as Record<string, unknown>
     if (typeof session !== 'string' || session.trim() === '') return { error: `rows[${i}].session must be a non-empty string` }
     if (group !== null && !LINE_GROUPS.includes(group as LineGroup)) {
       return { error: `rows[${i}].group must be one of ${LINE_GROUPS.join(', ')} or null` }
     }
     if (line !== undefined && typeof line !== 'string') return { error: `rows[${i}].line must be a string` }
+    if (missing !== undefined && typeof missing !== 'string') return { error: `rows[${i}].missing must be a string` }
     const name = session.trim()
     const { [name]: old, ...lines } = out.lines
     const isUnopened = old?.openedAt === null || Object.values(out.held).some(h => h.name === name && h.openedAt === null)
-    const next: Line = { group: group as LineGroup, text: clean(line), at: now, ...(isUnopened ? { openedAt: null } : {}) }
+    const next: Line = { group: group as LineGroup, text: clean(line), ...(clean(missing) !== '' ? { missing: clean(missing) } : {}), at: now, ...(isUnopened ? { openedAt: null } : {}) }
     out = { ...out, lines: group === null ? lines : { ...lines, [name]: next } }
     out = settle(out, name, group === 'NEEDS_YOU' ? ['maybe'] : ['maybe', 'question', 'note', 'block'], now)
   }
@@ -334,6 +335,16 @@ export type Section = { kind: Kind; title: string; gloss: string | null; entries
 
 const TITLES: [Kind, string][] = [['decision', 'Your decision'], ['page', 'Page to read'], ['change', 'Pull request'], ['note', 'Note']]
 
+/** How one session goes, when nothing of it waits on the owner: the last thing said of it, and when; what is still missing. */
+export type Progress = {
+  name: string; at: number | null; text: string; missing: string | null
+  /** Only of a finished one: why it is still open, or null when nothing known keeps it. */
+  open: string | null
+  isParked: boolean
+}
+
+export type Going = 'working' | 'waiting' | 'finished' | 'idle' | 'parked'
+
 export type View = {
   notices: string[]
   /** The heading over all of `sections`, or null with nothing in them. */
@@ -345,6 +356,7 @@ export type View = {
   closed: Entry[]
   lines: string[]
   counts: Record<Counted, number>
+  going: { group: Going; rows: Progress[] }[]
   detached: string[]
   empty: string | null
   groups: Record<string, Group>
@@ -364,6 +376,35 @@ function groupOf(s: Listed, line: Line | undefined): Counted {
   if (s.status === 'busy') return 'working'
   if (isParked(s)) return 'parked'
   return s.report?.event === 'POSTED' ? 'waiting' : 'idle'
+}
+
+const GOING: Going[] = ['working', 'waiting', 'finished', 'idle', 'parked']
+const SAME_TURN_MS = 10 * 60_000
+
+/** DONE was its last report and nothing came after it: no message of the owner's, no work, no other word of the coordinator. */
+function isFinished(s: Listed, line: Line | undefined, group: Counted): boolean {
+  const done = s.report?.event === 'DONE' ? s.report.at : null
+  if (done === null || isParked(s) || s.status === 'busy' || (s.ownerAt ?? -1) > done) return false
+  return line === undefined || line.at <= done || group === 'idle'
+}
+
+/** The newest of what the coordinator wrote, its last report and its last words. Words of the turn of one of the first two
+ *  add nothing, and those after a DONE say less than it. */
+function progressOf(s: Listed, line: Line | undefined, going: Going): Progress {
+  const reportAt = s.report?.at ?? 0
+  // A report later than the line may be of what was missing.
+  const current = line !== undefined && line.at >= reportAt ? line : undefined
+  const known = current !== undefined && current.text !== '' ? { at: current.at, text: current.text }
+    : s.report?.at != null && s.report.body !== '' ? { at: s.report.at, text: said(s.report.body) } : null
+  const isNewer = known === null || going !== 'finished' && (s.textAt ?? 0) > known.at + SAME_TURN_MS
+  const last = isNewer && s.text ? { at: s.textAt ?? null, text: said(s.text) } : known
+  const waits = isParked(s) ? (s.waitsOn ?? []).filter(w => w !== 'a message').map(w => said(w)).join(', ') : ''
+  const missing = current?.missing ?? (waits === '' ? null : clean(waits))
+  const why = s.status === 'shell' ? 'a command of it still runs' : missing
+  return {
+    name: s.name, at: last?.at ?? null, text: last?.text ?? 'Nothing said yet', isParked: isParked(s),
+    missing: going === 'finished' ? null : missing, open: going === 'finished' ? why : null,
+  }
 }
 
 export function view(board: Board, now: number): View {
@@ -491,6 +532,7 @@ export function view(board: Board, now: number): View {
   const gone = rowsOf(closed, true).sort(oldestFirst)
 
   const counts = { working: 0, waiting: day?.waiting ?? 0, parked: 0, idle: 0 }
+  const going: Record<Going, Progress[]> = { working: [], waiting: [], finished: [], idle: [], parked: [] }
   const groups: Record<string, Group> = {}
   for (const [name, line] of Object.entries(board.lines)) {
     if (!byName.has(name) && line.group === 'NEEDS_YOU' && !isClosed(name, line.at)) groups[name] = 'needs'
@@ -499,9 +541,12 @@ export function view(board: Board, now: number): View {
   for (const s of board.sessions) {
     let group = seen.get(s)
     if (group === undefined) {
-      const counted = groupOf(s, board.lines[s.name])
+      const line = board.lines[s.name]
+      const counted = groupOf(s, line)
       counts[counted]++
       group = counted
+      const own = isFinished(s, line, counted) ? 'finished' : counted
+      going[own].push(progressOf(s, line, own))
     }
     if (groups[s.name] !== 'needs') groups[s.name] = group
   }
@@ -521,6 +566,8 @@ export function view(board: Board, now: number): View {
     if (own.length > 0) sections.push({ kind, title, gloss: null, entries: own })
   }
   const entries = sections.flatMap(s => s.entries)
+  const newestFirst = (a: Progress, b: Progress) => (b.at ?? 0) - (a.at ?? 0)
+  const goes = GOING.map(group => ({ group, rows: going[group].sort(newestFirst) })).filter(g => g.rows.length > 0)
   const stuck = rows.filter(e => e.kind === 'blocked')
   const timed = entries.flatMap(e => (e.minutes === null ? [] : [e.minutes]))
   const total = timed.length > 0 ? ` · about ${timed.reduce((sum, m) => sum + m, 0)} min` : ''
@@ -548,7 +595,7 @@ export function view(board: Board, now: number): View {
     : 'Nothing waits on you'
   const detached = board.detached.filter(n => groups[n] !== 'waiting' && groups[n] !== 'parked')
 
-  return { notices, now: heading, sections, entries, blocked: stuck, closed: gone, lines, counts, detached, empty, groups }
+  return { notices, now: heading, sections, entries, blocked: stuck, closed: gone, lines, counts, going: goes, detached, empty, groups }
 }
 
 const TAGS: Record<Group, string> = { needs: 'YOU', blocked: 'WAIT', working: 'WORK', waiting: 'WAIT', parked: '', idle: '' }

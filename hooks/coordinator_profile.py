@@ -33,6 +33,7 @@ DEFAULTS = {
     "park_check": [],
     "day_command": [],
     "status_command": [],
+    "pane_sessions": "totals",
     "code_owners": [],
     "tracker_command": [],
     "ticket_command": [],
@@ -118,6 +119,8 @@ def checked(path):
         value = given.get(key, DEFAULTS[key])
         if not value or value != value.strip():
             raise ProfileError(f"{path}: {key!r} is empty or has spaces around it")
+    if given.get("pane_sessions", "totals") not in ("totals", "rows"):
+        raise ProfileError(f"{path}: 'pane_sessions' must be \"totals\" or \"rows\"")
     names = given.get("event_names", {})
     own = list(names.values())
     if not all(re.fullmatch(r"[A-Z]+(-[A-Z]+)*", n) for n in [*names, *own]) or len(set(own)) < len(own):

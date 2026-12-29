@@ -9,6 +9,8 @@ export type Who = {
   todo: boolean
   /** The profile names a status_command. */
   status?: boolean
+  /** The profile asks for a row for each session, not only totals. */
+  rows?: boolean
   tags: string
 }
 
@@ -23,6 +25,8 @@ export type Listed = {
   questions: { event: string; label: string; body: string; at: number | null }[]
   ownerAt: number | null
   text: string | null
+  textAt?: number | null
+  waitsOn?: string[] | null
   error: string | null
   partial: boolean
   report: { event: string; body: string; at: number | null } | null
@@ -50,8 +54,8 @@ export type Marks = { question?: number; note?: number; block?: number; maybe?: 
 
 export type LineGroup = 'NEEDS_YOU' | 'WORKING' | 'WAITING_ON_OTHERS' | 'IDLE' | 'PARKED'
 
-/** What the coordinator says of a session; `openedAt` and `movedAt` as in `Held`. */
-export type Line = { group: LineGroup; text: string; at: number; openedAt?: number | null; movedAt?: number }
+/** What the coordinator says of a session, and what is `missing` for it to finish; `openedAt` and `movedAt` as in `Held`. */
+export type Line = { group: LineGroup; text: string; missing?: string; at: number; openedAt?: number | null; movedAt?: number }
 
 /** `gloss`, `note`, `since` and `minutes` are what only a day command says. */
 export type Item = {

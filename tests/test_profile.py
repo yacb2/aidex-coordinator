@@ -60,6 +60,14 @@ class Local(unittest.TestCase):
         (self.main / LOCAL).symlink_to(self.tmp / "nowhere")
         self.assertRaisesRegex(prof.ProfileError, r"coordinator\.local\.json", self.load)
 
+    def test_pane_sessions_is_one_of_two_words(self):
+        self.assertEqual(self.load()["pane_sessions"], "totals")
+        self.write(self.main, LOCAL, pane_sessions="rows")
+        self.assertEqual(self.load()["pane_sessions"], "rows")
+        for value in ("", "Rows", True):
+            self.write(self.main, LOCAL, pane_sessions=value)
+            self.assertRaisesRegex(prof.ProfileError, "pane_sessions", self.load)
+
     def test_status_command_is_a_command(self):
         self.assertEqual(self.load()["status_command"], [])
         self.write(self.main, LOCAL, status_command=["~/status", "--all"])

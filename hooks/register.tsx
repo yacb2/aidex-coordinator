@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, keptOf, restore, tags, view } from './pane/board'
-import type { Entry, Kind, Section } from './pane/board'
+import type { Entry, Going, Kind, Progress, Section } from './pane/board'
 import { clean, linkLabel, webHref, wrapItems } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
 import type { Board, Kept, Status, StatusItem, Who } from '../types'
@@ -22,6 +22,10 @@ const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next 
 // Keys of the person's theme, so that each reads on a dark and on a light one.
 const COLORS: Record<Kind, string> = {
   decision: 'warning', page: 'suggestion', change: 'success', note: 'merged', app: 'suggestion', blocked: 'error', closed: 'inactive',
+}
+const GOING: Record<Going, { title: string; color: string }> = {
+  working: { title: 'Working', color: 'suggestion' }, waiting: { title: 'Waiting on others', color: 'merged' },
+  finished: { title: 'Finished', color: 'success' }, idle: { title: 'Idle', color: 'inactive' }, parked: { title: 'Parked', color: 'inactive' },
 }
 const OWNER_ORIGINS = ['composer', 'bridge']
 const TOOL = 'mcp__aidex-coordinator__'
@@ -222,7 +226,11 @@ async function openPane($: EngineInterface, self: Who) {
     description:
       'Sets the group and a one-line text for sessions on the waiting pane. One call can carry every row. ' +
       'PARKED, WORKING, WAITING_ON_OTHERS and IDLE rows are only counted; a NEEDS_YOU line is the text of the row of ' +
-      'that session, in place of what it asked before. A newer report is drawn under it; group null clears it.',
+      'that session, in place of what it asked before. A newer report is drawn under it; group null clears it.' +
+      (self.rows
+        ? ' This pane also has a row for each session that does not wait on the owner: with each UPDATE, POSTED or DONE, set in one ' +
+          'call how it goes (line) and what is missing. For one that is done and stays open on purpose, missing says why.'
+        : ''),
     inputSchema: {
       type: 'object',
       properties: {
@@ -235,6 +243,7 @@ async function openPane($: EngineInterface, self: Who) {
               session: { type: 'string', description: 'Session name' },
               group: { enum: [...LINE_GROUPS, null] },
               line: { type: 'string', description: 'One plain sentence' },
+              ...(self.rows ? { missing: { type: 'string', description: 'What is still missing for it to finish, one plain sentence' } } : {}),
             },
             required: ['session', 'group'],
           },
@@ -530,10 +539,9 @@ export const register: Register = on => {
         </Box>
       </Box>
     )
-    const press = (entry: Entry) => {
-      const name = entry.session!
-      return entry.isParked ? sayHowToWake($, name) : launch($, [...script($, 'window.py'), 'attach', name], name)
-    }
+    const show = (name: string, isParked: boolean) =>
+      isParked ? sayHowToWake($, name) : launch($, [...script($, 'window.py'), 'attach', name], name)
+    const press = (entry: Entry) => show(entry.session!, entry.isParked)
     const row = (entry: Entry, i: number) => {
       const { session, url } = entry
       return (
@@ -614,6 +622,33 @@ export const register: Register = on => {
         {s.entries.map(classRow)}
       </Box>
     )
+    const goingRow = (p: Progress, i: number, group: Going) => {
+      const { color } = GOING[group]
+      return (
+        <Box flexDirection="column" marginBottom={1}>
+          <Button key={keyOf(`open:${clean(p.name)}`, i)} label={clean(p.name)} plain onPress={() => show(p.name, p.isParked)}>
+            <Box>
+              <Text color={color}>{'▌ '}</Text>
+              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                <Box justifyContent="space-between">
+                  <Box flexShrink={1}>
+                    <Text bold>{clean(p.name)}</Text>
+                  </Box>
+                  <Box flexShrink={0} marginLeft={2}>
+                    <Text dimColor>{age(p.at, now)}</Text>
+                  </Box>
+                </Box>
+                {group === 'finished' && (p.open === null
+                  ? <Text color="success">CAN BE CLOSED</Text>
+                  : <Text color="warning">{`STILL OPEN: ${p.open}`}</Text>)}
+                <Text>{p.text}</Text>
+                {p.missing !== null && <Text dimColor>{`${group === 'parked' ? 'Waits for' : 'Missing'}: ${p.missing}`}</Text>}
+              </Box>
+            </Box>
+          </Button>
+        </Box>
+      )
+    }
     const valueColumns = Math.max(1, e.props.bodyColumns - 3 - LABEL_COLUMNS)
     const painted = (item: StatusItem) =>
       item.color === 'dim' ? <Text dimColor>{item.text}</Text> : <Text color={item.color ?? undefined}>{item.text}</Text>
@@ -671,6 +706,14 @@ export const register: Register = on => {
         {v.sections.map((s, i) => (s.kind === 'app' ? dayClass(s, i) : section(s.kind, s.title, s.entries)))}
         {v.blocked.length > 0 && section('blocked', 'Blocked', v.blocked)}
         {v.closed.length > 0 && section('closed', 'Left open by closed sessions', v.closed)}
+        {known?.rows && v.going.map(({ group, rows }) => (
+          <Box flexDirection="column">
+            <Text bold color={GOING[group].color} wrap="truncate-end">
+              {ruled(` ${GOING[group].title.toUpperCase()}  ${rows.length}  `)}
+            </Text>
+            {rows.map((p, i) => goingRow(p, i, group))}
+          </Box>
+        ))}
         <Box flexDirection="column" paddingLeft={1}>
           {v.lines.map(line => (
             <Text>{line}</Text>

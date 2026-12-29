@@ -307,6 +307,9 @@ class Status(Base):
     def test_who_says_whether_the_profile_has_one(self):
         self.session(11, "c", "coordinator")
         self.assertIs(self.call("who", "c")["status"], False)
+        self.assertIs(self.call("who", "c")["rows"], False)
+        self.profile(pane_sessions="rows")
+        self.assertIs(self.call("who", "c")["rows"], True)
         self.command("true")
         self.assertIs(self.call("who", "c")["status"], True)
 

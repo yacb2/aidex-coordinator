@@ -49,6 +49,10 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   A live session that asks for the owner (a question, a page, an open dialog) and has no window gets one, in about half a minute and once for
   each ask: one that the owner closed comes back when that session asks again. A line of the coordinator opens none. Nothing opens while the
   screen is locked; it opens after the unlock. It needs `window_commands`, and `tiler_space` for the new window not to take the keyboard.
+  With `pane_sessions` as `"rows"`, below that comes one row for each other session, by how it goes (working, waiting on others, finished, idle,
+  parked): the last thing said of it and when, and what is missing. That is the newest of the coordinator's line, its last report and its last words;
+  `missing` comes from `set_rows`, and for a parked one from what it waits on. One whose last report is `DONE`, with nothing after it, says
+  **can be closed**, or **still open** and why.
   With a `status_command`, a block at the foot of the pane shows what that command prints: a title, one row for each label with its items, and how old
   the data is (in the warning colour after 10 minutes). It is read every 2 minutes and on `/waiting refresh`. When it cannot be read, one line says why.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
@@ -123,6 +127,7 @@ repository whose `.git` is elsewhere, which use their own). `job.py status` says
 | `park_check` | `[]` | command that tells whether the owner has a pending step on the targets of a park, given as `pr <owner/repo>#<n>` and `ticket <KEY>-<n>`: exit 4 and its text refuse the park, 0 lets it, anything else is said and lets it |
 | `day_command` | `[]` | command of an app that keeps the day; `day` prints what it says, and makes its own list only without it or when it fails. The pane draws JSON with `at` and `classes` (`[{id, label, rows: [{text, session, url, since, minutes, note}]}]`) in its order; plain text is shown as it is. A class may have a `gloss`, a few words drawn after its name; a class with no rows is not drawn; `since` is shown as given, after "Waiting" |
 | `status_command` | `[]` | command for the block at the foot of the pane; runs in the project folder, with 60 s at most. It prints `{"title": "TODAY", "at": "<ISO time>", "rows": [{"label": "Tickets", "items": ["In progress 5", {"text": "SLA AC-31 5 h", "color": "error"}]}]}`, or `{"error": "..."}`. `title` is `STATUS` when left out; `color` is `error`, `warning`, `success`, `suggestion` or `dim`, and any other is ignored; a row with no items is left out, and a label longer than 8 characters is cut. Without it nothing is drawn |
+| `pane_sessions` | `"totals"` | `"rows"`: the pane also has a row for each session that does not wait on the owner; `"totals"`: only how many there are |
 | `code_owners` | `[]` | GitHub accounts and organizations whose open changes `day` looks at, with `gh` |
 | `tracker_command` | `[]` | command that prints one line for each thing of the tracker that waits on the owner. A line may start with its UTC time (`2026-01-05T10:00:00Z`) and a tab, and one that then starts with `<session name>: ` is drawn in the row of that session |
 | `ticket_command` | `[]` | command that reads tickets for the watcher, called with `<KEY>-<n>... since <UTC time>Z`; prints one line per event, tab separated: kind (`state`, `issue_comment`), key, author, text, ticket, UTC time. It leaves out what the running account or a bot wrote, and always prints the `state` line. Exit 0 when it read everything, else 1. Without it, a session cannot park on a ticket |

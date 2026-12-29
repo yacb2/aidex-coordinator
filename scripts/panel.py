@@ -123,7 +123,8 @@ def who(session_id):
     return {"kind": prof.kind(p, name), "name": name, "coordinator": center["name"] if center else "", "coordinatorWhy": why,
             "coordinatorId": str(center.get("sessionId") or "") if shared else "",
             "events": event_names(path, p),
-            "todo": bool(p["todo_command"]), "status": bool(p["status_command"]), "tags": tags if os.path.isfile(tags) else ""}
+            "todo": bool(p["todo_command"]), "status": bool(p["status_command"]), "rows": p["pane_sessions"] == "rows",
+            "tags": tags if os.path.isfile(tags) else ""}
 
 
 def address(to, event):
