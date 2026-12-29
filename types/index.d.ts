@@ -7,6 +7,8 @@ export type Who = {
   /** name as a report may write it -> the plugin's name */
   events: Record<string, string>
   todo: boolean
+  /** The profile names a status_command. */
+  status?: boolean
   tags: string
 }
 
@@ -51,14 +53,23 @@ export type LineGroup = 'NEEDS_YOU' | 'WORKING' | 'WAITING_ON_OTHERS' | 'IDLE' |
 /** What the coordinator says of a session; `openedAt` and `movedAt` as in `Held`. */
 export type Line = { group: LineGroup; text: string; at: number; openedAt?: number | null; movedAt?: number }
 
+/** `gloss`, `note`, `since` and `minutes` are what only a day command says. */
 export type Item = {
-  text: string; label: string | null; named: string[]; session: string | null; url: string | null; at: number | null; meta: string
+  text: string; label: string | null; gloss: string | null; named: string[]; session: string | null; url: string | null
+  at: number | null; note: string | null; since: string | null; minutes: number | null
 }
 
 export type DayView = {
   isApp: boolean; items: Item[]; waiting: number; unread: number; lines: string[]
   unavailable: string[]; at: number | null; notice: string | null
 }
+
+export type StatusColor = 'error' | 'warning' | 'success' | 'suggestion' | 'dim'
+
+export type StatusItem = { text: string; color: StatusColor | null }
+
+/** What the status_command printed; with `error` the last read failed and `rows` is empty. */
+export type Status = { title: string; at: number | null; rows: { label: string; items: StatusItem[] }[]; error: string | null }
 
 export type Board = {
   held: Record<string, Held>
@@ -73,6 +84,7 @@ export type Board = {
   sweepError: string | null
   day: DayView | null
   dayError: string | null
+  status: Status | null
 }
 
 /** The part of the board that outlives the process of the coordinator. */

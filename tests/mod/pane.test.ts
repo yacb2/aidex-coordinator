@@ -416,12 +416,12 @@ test("a day command's classes are drawn in its order, and an old one says so", a
   const { text } = await screen($)
 
   expect(text).toContain('The day list is 25 min old')
-  expect(text.indexOf('NO RUSH')).toBeLessThan(text.indexOf('BLOCKS'))
+  expect(text.indexOf('No rush')).toBeLessThan(text.indexOf(' blocks'))
   expect(text.indexOf('file the note')).toBeLessThan(text.indexOf('sign the page'))
   expect(text).not.toContain('named above')
   expect(text).toContain('not named')
   expect(text).not.toContain('an answer from robin')
-  expect((await screen($)).buttons.map(b => b.text)).toContain('http://example.test/p')
+  expect((await screen($)).buttons.map(b => b.text)).toContain('example.test/p')
   expect(text).toContain('waiting on others 1')
 })
 
@@ -494,13 +494,15 @@ test('/waiting closes and opens the pane, and refresh reads again', async ($, on
 })
 
 test('a button that reached the drawing with another scheme opens nothing', async ($, on) => {
-  const item = { text: 't', label: null, named: [], session: null, url: 'javascript:alert(1)', at: null, meta: '' }
+  const item = {
+    text: 't', label: null, gloss: null, named: [], session: null, url: 'javascript:alert(1)', at: null, note: null, since: null, minutes: null,
+  }
   on('state.get', () => ({
     value: {
       value: {
-        shape: 'board-4',
+        shape: 'board-5',
         value: {
-          held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, dayError: null,
+          held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, dayError: null, status: null,
           day: { isApp: true, items: [item], waiting: 0, unread: 0, lines: [], unavailable: [], at: null, notice: null },
         },
       },
@@ -691,4 +693,216 @@ test('the day is given more time than panel.py gives day.py', async ($, on) => {
   const i = w.runs.findIndex(a => a[3] === 'data' && a[4] === 'day')
 
   expect((w.inits[i] as { timeoutMs: number }).timeoutMs).toBeGreaterThan(240_000)
+})
+
+// ---- the heading, the classes and the numbers ----
+
+const drawn = async ($: Engine) => (await screen($)).ui.findAll({ type: 'Text' })
+const propsOf = (texts: Awaited<ReturnType<typeof drawn>>, text: string) => texts.find(t => t.text === text)?.props
+
+const CLASSES = {
+  app: {
+    at: new Date(NOW).toISOString(),
+    classes: [
+      {
+        id: 'blocks', label: 'Blocks someone', gloss: 'a person waits on you',
+        rows: [{ text: 'Answer Robin on shop#40', session: 'shop#40', url: 'https://github.com/acme/shop/pull/40', since: '2 h', minutes: 5 }],
+      },
+      {
+        id: 'quick', label: 'Quick', rows: [
+          { text: 'Close the reminder', note: 'checked: it was removed', minutes: 1, url: 'https://example.test/r' },
+          { text: 'Answer the page', since: '20 min' },
+        ],
+      },
+    ],
+  },
+}
+
+test('one heading over the classes and the sections of sessions, numbered through both and not the blocked', async ($, on) => {
+  const { clock } = world(on, 'coordinator', {
+    day: CLASSES,
+    sweep: swept(
+      session('AC-12', { asks: [ask('owner', 'PAGE-READY: round 2', at(5))] }),
+      session('robin', { asks: [ask('blocked', 'BLOCKED: port', at(5))] }),
+    ),
+  })
+  await start($, clock)
+  const texts = await drawn($)
+  const all = texts.map(t => t.text)
+
+  const head = all.find(t => t.startsWith(' NOW'))!
+  expect(head).toMatch(/^ NOW · 4 things wait on you · about 6 min ─+$/)
+  expect(head).toHaveLength(78)
+  expect(propsOf(texts, head)).toMatchObject({ bold: true, color: 'success' })
+  expect(propsOf(texts, ' Blocks someone · a person waits on you')).toMatchObject({ bold: true, color: 'success' })
+  expect(all).toContain(' Quick')
+  expect(all.filter(t => /^\d+$/.test(t))).toEqual(['1', '2', '3', '4'])
+  // What is outside the heading has no number.
+  expect(all).not.toContain('undefined')
+  expect(propsOf(texts, '1')).toMatchObject({ dimColor: true })
+  expect(propsOf(texts, 'checked: it was removed')).toMatchObject({ color: 'warning' })
+  for (const meta of ['Waiting 2 h · about 5 min', 'about 1 min', 'Waiting 20 min']) expect(propsOf(texts, meta)).toMatchObject({ dimColor: true })
+  expect(propsOf(texts, 'shop#40')).toMatchObject({ color: 'suggestion' })
+  expect(propsOf(texts, 'Answer the page')?.color).toBe(undefined)
+  const order = [' NOW', 'Blocks someone', 'Quick', 'PAGE TO READ', 'BLOCKED  1'].map(t => all.findIndex(a => a.includes(t)))
+  expect(order).toEqual([...order].sort((x, y) => x - y))
+  expect(order[0]).toBe(0)
+})
+
+test('the number and text of a class row press to its session, or to its link when it has none', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { day: CLASSES, sweep: swept(session('shop#40')) })
+  await start($, clock)
+  const { ui, buttons } = await screen($)
+
+  expect(buttons.map(b => b.key)).toEqual([
+    'open:shop#40', 'link:https://github.com/acme/shop/pull/40', 'go:https://example.test/r', 'link:https://example.test/r',
+  ])
+  await ui.press({ key: 'open:shop#40' })
+  expect(w.runs.at(-1)!.slice(2)).toEqual([expect.stringContaining('/scripts/window.py'), 'attach', 'shop#40'])
+  await ui.press({ key: 'go:https://example.test/r' })
+  expect(w.runs.at(-1)).toEqual(['open', 'https://example.test/r'])
+  await ui.press({ key: 'link:https://github.com/acme/shop/pull/40' })
+  expect(w.runs.at(-1)).toEqual(['open', 'https://github.com/acme/shop/pull/40'])
+})
+
+test('with nothing waiting there is no heading', async ($, on) => {
+  const { clock } = world(on, 'coordinator', { sweep: swept(session('b', { asks: [ask('blocked', 'BLOCKED: port', at(5))] })) })
+  await start($, clock)
+
+  expect((await screen($)).text).not.toContain('NOW')
+})
+
+// ---- the status block ----
+
+const STATUS = {
+  title: 'TODAY', at: new Date(at(6)).toISOString(),
+  rows: [
+    { label: 'Tickets', items: ['In progress 5', 'In review 3', 'Approved 1', 'Not started 9', 'Waiting on the client 12'] },
+    { label: 'A very long label', items: [{ text: 'SLA AC-31 5 h', color: 'error' }, { text: 'quiet', color: 'dim' }, { text: 'odd', color: 'pink' }] },
+    { label: 'Nothing', items: [] },
+  ],
+}
+const withStatus = (on: Parameters<typeof world>[0], status: unknown = STATUS) => {
+  const made = world(on, 'coordinator', { status })
+  made.w.who = { ...(made.w.who as object), status: true }
+  return made
+}
+
+test('the status block: a rule with the title, labels in their column, items broken whole, the age at the foot', async ($, on) => {
+  const { clock } = withStatus(on)
+  await start($, clock)
+  const texts = await drawn($)
+  const all = texts.map(t => t.text)
+
+  const rule = all.find(t => t.startsWith(' ─ TODAY '))!
+  expect(rule).toHaveLength(78)
+  expect(propsOf(texts, rule)).toMatchObject({ color: 'subtle' })
+  expect(propsOf(texts, 'Tickets')).toMatchObject({ bold: true })
+  expect(all).toContain('A very …')
+  expect(all).not.toContain('Nothing')
+  expect(all).toContain('In progress 5 · In review 3 · Approved 1 · Not started 9')
+  expect(all).toContain('Waiting on the client 12')
+  expect(propsOf(texts, 'SLA AC-31 5 h')).toMatchObject({ color: 'error' })
+  expect(propsOf(texts, 'quiet')).toMatchObject({ dimColor: true })
+  expect(propsOf(texts, 'odd')?.color).toBe(undefined)
+  expect(all.at(-1)).toBe('data 6 min old')
+  expect(propsOf(texts, 'data 6 min old')).toMatchObject({ dimColor: true })
+})
+
+test('the age warns only when over 10 min, and is left out with no time', async ($, on) => {
+  const { w, clock } = withStatus(on, { at: new Date(at(8)).toISOString(), rows: [] })
+  await start($, clock)
+  await clock.advance(1)
+  const age = async () => (await drawn($)).find(t => t.text.startsWith('data '))?.props
+  w.status = { at: new Date(NOW - 10 * 60_000 + 1).toISOString(), rows: [] }
+  await command($, 'refresh')
+  expect(await age()).toEqual({ dimColor: true })
+  w.status = { at: new Date(NOW - 10 * 60_000).toISOString(), rows: [] }
+  await command($, 'refresh')
+  expect(await age()).toEqual({ color: 'warning' })
+  w.status = { rows: [] }
+  await command($, 'refresh')
+  expect(await age()).toBe(undefined)
+})
+
+test('a status command that fails leaves one dim line under the title of the last good read', async ($, on) => {
+  const { w, clock } = withStatus(on)
+  await start($, clock)
+  w.status = { error: 'status_command did not end in 60 s' }
+  await command($, 'refresh')
+  const texts = await drawn($)
+  const all = texts.map(t => t.text)
+
+  expect(all.some(t => t.startsWith(' ─ TODAY '))).toBe(true)
+  expect(propsOf(texts, 'status_command did not end in 60 s')).toMatchObject({ dimColor: true })
+  expect(all).not.toContain('Tickets')
+  w.status = 'fails'
+  await command($, 'refresh')
+  expect((await screen($)).text).toContain('boom')
+})
+
+test('the status is read at the pace of the day and on refresh, only where the profile has it', async ($, on) => {
+  const { w, clock } = withStatus(on)
+  await start($, clock)
+  expect(panel(w.runs, 'data', 'status')).toHaveLength(1)
+  await clock.advance(120_000)
+  expect(panel(w.runs, 'data', 'status')).toHaveLength(2)
+  await command($, 'refresh')
+  expect(panel(w.runs, 'data', 'status')).toHaveLength(3)
+  const i = w.runs.findIndex(a => a[3] === 'data' && a[4] === 'status')
+  expect((w.inits[i] as { timeoutMs: number }).timeoutMs).toBeGreaterThan(60_000)
+})
+
+test('without a status_command none is run and nothing is drawn', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { status: STATUS })
+  await start($, clock)
+  await clock.advance(120_000)
+  await command($, 'refresh')
+  const { ui, text } = await screen($)
+
+  expect(panel(w.runs, 'data', 'status')).toEqual([])
+  expect(text).not.toContain('TODAY')
+  expect((await ui.findAll({ type: 'Box' })).filter(b => b.props.minHeight !== undefined || b.props.flexGrow === 1 && b.children.length === 0)).toEqual([])
+})
+
+test('the block is pushed to the foot where the pane has a height, with a blank line above it anywhere', async ($, on) => {
+  const { clock } = withStatus(on)
+  await start($, clock)
+  for (const [placement, height] of [['dock', 40], ['inline', undefined]] as const) {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement } })
+    const boxes = await ui.findAll({ type: 'Box' })
+    expect(boxes[0]!.props.minHeight, placement).toBe(height)
+    expect(boxes.filter(b => b.props.flexGrow === 1 && b.children.length === 0)).toHaveLength(1)
+    expect(boxes.filter(b => b.props.marginTop === 1)).toHaveLength(1)
+    await ui.unmount()
+  }
+})
+
+test('the value column is what the body leaves beside the labels', async ($, on) => {
+  const pair = (second: number) => ({ label: 'x', items: ['a'.repeat(34), 'b'.repeat(second)] })
+  const { clock } = withStatus(on, { rows: [pair(31), pair(32)] })
+  await start($, clock)
+  const all = (await drawn($)).map(t => t.text)
+
+  // 80 columns, less 3 of margin and 9 of the label: 68.
+  expect(all).toContain(`${'a'.repeat(34)} · ${'b'.repeat(31)}`)
+  expect(all).not.toContain(`${'a'.repeat(34)} · ${'b'.repeat(32)}`)
+})
+
+test('a blank line stands before each class, after the last one, and under the heading where no class follows it', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { day: CLASSES, sweep: swept(session('AC-12', { asks: [ask('owner', 'PAGE-READY: x', at(5))] })) })
+  await start($, clock)
+  const boxes = async () => (await screen($)).ui.findAll({ type: 'Box' })
+  const margins = async () => {
+    const all = await boxes()
+    return {
+      classes: all.filter(b => b.props.marginTop === 1).map(b => b.props.marginBottom),
+      heading: all.find(b => b.props.marginBottom !== undefined && b.text.startsWith(' NOW'))!.props.marginBottom,
+    }
+  }
+  expect(await margins()).toEqual({ classes: [0, 1], heading: 0 })
+  w.day = ownDay()
+  await command($, 'refresh')
+
+  expect(await margins()).toEqual({ classes: [], heading: 1 })
 })

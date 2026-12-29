@@ -34,3 +34,32 @@ export function webHref(value: unknown): string | null {
     return null
   }
 }
+
+const LINK_MAX = 40
+
+/** A short label for a web address that `webHref` gave. */
+export function linkLabel(href: string): string {
+  const url = new URL(href)
+  const hub = url.hostname === 'github.com' ? /^\/[^/]+\/([^/]+)\/(?:pull|issues)\/(\d+)\/?$/.exec(url.pathname) : null
+  if (hub !== null) return clean(`${hub[1]}#${hub[2]}`)
+  const path = url.pathname.replace(/\/$/, '')
+  const full = url.host + path
+  return clean(path === '' || full.length <= LINK_MAX ? full : `${url.host}/…/${path.split('/').at(-1)}`, 60)
+}
+
+/** Lines of items joined by ` · `, broken between items only: one wider than `width` has a line of its own. */
+export function wrapItems<T extends { text: string }>(items: T[], width: number): T[][] {
+  const lines: T[][] = []
+  let used = 0
+  for (const item of items) {
+    const next = used + 3 + item.text.length
+    if (lines.length > 0 && next <= width) {
+      lines.at(-1)!.push(item)
+      used = next
+    } else {
+      lines.push([item])
+      used = item.text.length
+    }
+  }
+  return lines
+}

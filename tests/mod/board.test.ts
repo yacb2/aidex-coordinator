@@ -1,11 +1,11 @@
 // The pure rules of the pane: the pane is a union of items, and each item goes only by its own settling.
 import { expect, test } from 'claude-code/testing'
 
-import { EMPTY, age, applyDay, applyReport, applyRows, applySweep, keptOf, restore, view } from '../../hooks/pane/board'
+import { EMPTY, age, applyDay, applyReport, applyRows, applyStatus, applySweep, keptOf, restore, view } from '../../hooks/pane/board'
 import type { Entry } from '../../hooks/pane/board'
 import type { Board, Listed } from '../../types'
-import { shorten } from '../../hooks/pane/text'
-import { EVENTS, NOW } from './world'
+import { linkLabel, shorten, wrapItems } from '../../hooks/pane/text'
+import { EVENTS, NOW, ownDay } from './world'
 
 const MIN = 60_000
 const T = (min: number) => NOW + min * MIN
@@ -99,6 +99,8 @@ const SETTLES: Record<Item, string[]> = {
   block: ['set_rows WORKING', 'set_rows null', 'POSTED', 'DONE', 'UPDATE'],
   maybe: ['set_rows NEEDS_YOU', 'set_rows WORKING', 'set_rows null', 'the owner wrote there', 'a newer app list'],
 }
+// The list of an app draws the question itself, so the row goes while the session is listed; nothing is settled by it.
+const DRAWN_IN_THE_LIST: Item[] = ['line', 'question', 'page']
 // What only the sweep knows of goes with the session; the rest stays, out of the count.
 const ONLY_SWEPT: Item[] = ['dialog', 'parkError', 'maybe']
 
@@ -111,7 +113,8 @@ for (const item of Object.keys(ITEMS) as Item[]) {
       const left = !SETTLES[item].includes(event)
       // The same sweep again, 6 minutes on: what was settled does not come back.
       const later = swept(after.board, [after.session], T(6))
-      expect(rows(later, T(6)).some(IS[item]), `${item} after ${event}`).toBe(left)
+      const isInList = event === 'a newer app list' && DRAWN_IN_THE_LIST.includes(item)
+      expect(rows(later, T(6)).some(IS[item]), `${item} after ${event}`).toBe(left && !isInList)
       const gone = swept(after.board, [], T(6))
       const found = rows(gone, T(6)).filter(IS[item])
       expect(found.length > 0, `${item} after ${event}, unlisted`).toBe(left && !ONLY_SWEPT.includes(item))
@@ -538,4 +541,184 @@ test('what was settled before the kept board came back stays settled, and its ot
 
   expect(back.held).toEqual({})
   expect(back.marks.a).toEqual({ maybe: T(-20), question: T(-1), note: T(-1), block: T(-1) })
+})
+
+// ---- drawn once: in the list of the day, or in the row of the session ----
+
+/** A day command read `min` minutes from NOW, with one row for each of `names`. */
+const listOf = (board: Board, names: string[], min: number | null = 0) =>
+  applyDay(board, {
+    app: {
+      ...(min === null ? {} : { at: new Date(T(min)).toISOString() }),
+      classes: [{ id: 'q', rows: names.map((session, i) => ({ text: `row ${i}`, session })) }],
+    },
+  })
+const isDrawn = (board: Board) => view(board, NOW).entries.some(e => e.kind !== 'app' && e.title === 'a')
+const asking = (questions: Listed['questions'], more: Partial<Listed> = {}) => swept(EMPTY, [listed('a', { questions, ...more })])
+const oneQuestion = [question('NEEDS-OWNER', 'q', -10)]
+
+test('a question no newer than the list is drawn there alone, one newer by a millisecond in both', () => {
+  const at = (ms: number) => asking([{ ...oneQuestion[0]!, at: NOW + ms }])
+
+  expect([-1, 0, 1].map(ms => isDrawn(listOf(at(ms), ['a'])))).toEqual([false, false, true])
+  expect(isDrawn(listOf(asking([question('NEEDS-OWNER', 'old', -10), question('PAGE-READY', 'new', 1)]), ['a', 'a']))).toBe(true)
+  // A time that the sweep could not tell may be of anything.
+  expect(isDrawn(listOf(asking([{ ...oneQuestion[0]!, at: null }]), ['a']))).toBe(true)
+})
+
+test('the list takes a row only with as many rows that name the session as it has questions open', () => {
+  const two = asking([question('NEEDS-OWNER', 'q', -10), question('PAGE-READY', 'p', -9)])
+
+  expect([['a', 'a'], ['a', 'a', 'a'], ['a'], ['b', 'b'], []].map(names => isDrawn(listOf(two, names))))
+    .toEqual([false, false, true, true, true])
+  // `session` and `where` of one row are one name; a row of the class `waiting` is not drawn, so it names nothing.
+  const app = (classes: unknown[]) => applyDay(two, { app: { at: new Date(NOW).toISOString(), classes } })
+  expect(isDrawn(app([{ id: 'q', rows: [{ text: 'x', session: 'a', where: 'a' }] }]))).toBe(true)
+  expect(isDrawn(app([{ id: 'q', rows: [{ text: 'x', where: 'a' }, { text: 'y', where: 'a' }] }]))).toBe(false)
+  expect(isDrawn(app([{ id: 'q', rows: [{ text: 'x', session: 'a' }] }, { id: 'waiting', rows: [{ text: 'y', session: 'a' }] }]))).toBe(true)
+})
+
+test('a line and the questions it covers count as one, and a line newer than the list stays', () => {
+  const two = asking([question('NEEDS-OWNER', 'q', -10), question('PAGE-READY', 'p', -9)])
+  const covered = set(two, 'NEEDS_YOU', T(-5))
+  expect(isDrawn(listOf(covered, ['a']))).toBe(false)
+  // One question came after the line: two are open.
+  const beside = set(two, 'NEEDS_YOU', T(-9.5))
+  expect([['a'], ['a', 'a']].map(n => isDrawn(listOf(beside, n)))).toEqual([true, false])
+  // A line alone is one question.
+  const lined = (at: number) => set(swept(EMPTY, [listed('a')]), 'NEEDS_YOU', NOW + at)
+  expect([0, 1].map(ms => isDrawn(listOf(lined(ms), ['a'])))).toEqual([false, true])
+  expect(isDrawn(listOf(lined(0), []))).toBe(true)
+  // A line with no words covers nothing, and counts too.
+  const bare = set(asking(oneQuestion), 'NEEDS_YOU', T(-5), 'a', '')
+  expect([['a'], ['a', 'a']].map(n => isDrawn(listOf(bare, n)))).toEqual([true, false])
+})
+
+test('a row with a block, a dialog, a park error or a maybe is drawn, whatever the list names', () => {
+  const three = ['a', 'a', 'a']
+  const cases: [string, Partial<Listed>][] = [
+    ['a block', { asks: [ask('blocked', 'b', -10)] }],
+    ['a dialog', { status: 'waiting', waitingFor: 'permission' }],
+    ['a park error', { status: 'parked', error: 'boom' }],
+    ['a maybe as new as the list', { asks: [ask('maybe', 'really?', 0)] }],
+  ]
+  for (const [why, more] of cases) expect(isDrawn(listOf(asking(oneQuestion, more), three)), why).toBe(true)
+  expect(isDrawn(listOf(asking(oneQuestion), three))).toBe(false)
+})
+
+test('without a day command that was read and says when, and with two sessions of the name, the row is drawn', () => {
+  const list = listOf(asking(oneQuestion), ['a'])
+  expect(isDrawn(list)).toBe(false)
+  expect(isDrawn(listOf(asking(oneQuestion), ['a'], null))).toBe(true)
+  expect(isDrawn(applyDay(list, { error: 'down' }))).toBe(true)
+  expect(isDrawn(applyDay(list, ownDay()))).toBe(true)
+  const two = swept(EMPTY, [listed('a', { id: '1', questions: oneQuestion }), listed('a', { id: '2' })])
+  expect(isDrawn(listOf(two, ['a', 'a']))).toBe(true)
+})
+
+test('a row that the list takes keeps its mark on the tab, leaves the count, and comes back when the session closes', () => {
+  const board = listOf(asking(oneQuestion), ['a'])
+
+  expect(view(board, NOW).groups).toEqual({ a: 'needs' })
+  expect(view(board, NOW).counts.idle).toBe(0)
+  expect(titles(board)).toEqual(['row 0'])
+  expect(closed(swept(board, [], T(3)), T(3))).toEqual([['a', 'q']])
+})
+
+// ---- the heading and the classes ----
+
+const day = (classes: unknown[], board: Board = EMPTY) => applyDay(board, { app: { classes } })
+
+test('the heading counts all that waits, and adds the minutes of the rows that have them', () => {
+  const row = (text: string, minutes?: unknown) => ({ text, ...(minutes === undefined ? {} : { minutes }) })
+  const now = (board: Board) => view(board, NOW).now
+
+  expect(now(day([{ id: 'x', rows: [row('1')] }]))).toBe('NOW · 1 thing waits on you')
+  expect(now(day([{ id: 'x', rows: [row('1', 5), row('2', '7')] }, { id: 'y', rows: [row('3', 16)] }]))).toBe('NOW · 3 things wait on you · about 21 min')
+  expect(now(day([{ id: 'x', rows: [row('1', 5)] }], asking(oneQuestion)))).toBe('NOW · 2 things wait on you · about 5 min')
+  expect(now(asking(oneQuestion))).toBe('NOW · 1 thing waits on you')
+  for (const board of [EMPTY, day([]), asking([], { asks: [ask('blocked', 'b', -1)] }), day([{ id: 'waiting', rows: [row('w', 3)] }])]) {
+    expect(now(board)).toBe(null)
+  }
+})
+
+test('a class has its name and gloss as written, an empty one none, and two glosses are two classes', () => {
+  const classes = [
+    { id: 'a', label: 'Blocks someone', gloss: 'a person waits on you', rows: [{ text: '1' }] },
+    { id: 'b', label: 'Empty', gloss: 'nothing', rows: [] },
+    { id: 'c', label: 'Quick', rows: [{ text: '2' }] },
+    { id: 'd', label: 'Quick', gloss: 7, rows: [{ text: '3' }] },
+    { id: 'e', label: 'Quick', gloss: 'a read', rows: [{ text: '4' }] },
+  ]
+
+  expect(view(day(classes), NOW).sections.map(s => [s.title, s.gloss, s.entries.length]))
+    .toEqual([['Blocks someone', 'a person waits on you', 1], ['Quick', null, 2], ['Quick', 'a read', 1]])
+})
+
+// ---- the status block ----
+
+const status = (answer: unknown, board: Board = EMPTY) => applyStatus(board, answer).status!
+
+test('what a status command prints: rows of texts, with only the colours that are allowed', () => {
+  const colors = ['error', 'warning', 'success', 'suggestion', 'dim', 'Error', 'red', '', 3]
+  const got = status({
+    title: 'TODAY', at: '2026-01-05T11:54:00Z',
+    rows: [
+      { label: 'Tickets', items: ['In progress 5', ...colors.map(color => ({ text: 'c', color }))] },
+      { label: 'Empty', items: [] },
+      { label: 'Nothing said', items: ['', '  ', 4, null, {}, { text: 9 }] },
+      { label: 'No list', items: 'x' },
+      null,
+      'row',
+      { items: [{ text: 'a\u001b[31m\u202eb' }] },
+    ],
+  })
+
+  expect(got).toMatchObject({ title: 'TODAY', at: NOW - 6 * MIN, error: null })
+  expect(got.rows.map(r => r.label)).toEqual(['Tickets', ''])
+  expect(got.rows[0]!.items.map(i => i.color)).toEqual([null, 'error', 'warning', 'success', 'suggestion', 'dim', null, null, null, null])
+  expect(got.rows[1]!.items[0]!.text).toBe('a [31m b')
+})
+
+test('a status with no title or time, and one that cannot be read', () => {
+  expect(status({ rows: [], title: ' ', at: 'soon' })).toEqual({ title: 'STATUS', at: null, rows: [], error: null })
+  const cases: [unknown, string][] = [
+    [{ error: 'boom' }, 'boom'], [{ error: 'boom', rows: [] }, 'boom'], [{ rows: 'x' }, 'status_command printed no rows'],
+    [{}, 'status_command printed no rows'], [null, 'status_command printed no rows'], ['text', 'status_command printed no rows'],
+  ]
+  for (const [answer, error] of cases) expect(status(answer), String(error)).toEqual({ title: 'STATUS', at: null, rows: [], error })
+  const good = applyStatus(EMPTY, { title: 'TODAY', at: '2026-01-05T11:54:00Z', rows: [{ label: 'x', items: ['1'] }] })
+  const failed = applyStatus(good, { error: 'down' })
+  expect(failed.status).toEqual({ title: 'TODAY', at: null, rows: [], error: 'down' })
+  expect(status({ error: 'still down' }, failed).title).toBe('TODAY')
+  expect(restore(failed, null).status).toEqual(failed.status)
+})
+
+test('items break between items only', () => {
+  const broken = (width: number, ...texts: string[]) => wrapItems(texts.map(text => ({ text })), width).map(l => l.map(i => i.text))
+
+  expect(broken(9, 'abc', 'def')).toEqual([['abc', 'def']])
+  expect(broken(8, 'abc', 'def')).toEqual([['abc'], ['def']])
+  expect(broken(9, 'a', 'b', 'c', 'd')).toEqual([['a', 'b', 'c'], ['d']])
+  expect(broken(5, 'a', 'much too wide', 'b', 'c')).toEqual([['a'], ['much too wide'], ['b', 'c']])
+  expect(broken(5)).toEqual([])
+})
+
+test('the short label of a link', () => {
+  const cases: [string, string][] = [
+    ['https://github.com/acme/shop/pull/40', 'shop#40'],
+    ['https://github.com/acme/shop/issues/7/', 'shop#7'],
+    ['https://github.com/acme/shop/pull/40#issuecomment-1', 'shop#40'],
+    ['https://github.com/acme/shop/pull/40/files', 'github.com/acme/shop/pull/40/files'],
+    ['https://github.com/acme/shop/pulls/40', 'github.com/acme/shop/pulls/40'],
+    ['https://example.test/acme/shop/pull/40', 'example.test/acme/shop/pull/40'],
+    ['https://example.test/', 'example.test'],
+    [`https://${'h'.repeat(40)}.test/`, `${'h'.repeat(40)}.test`],
+    ['http://localhost:3150/p?x=1', 'localhost:3150/p'],
+    [`https://example.test/${'a'.repeat(27)}`, `example.test/${'a'.repeat(27)}`],
+    [`https://example.test/${'a'.repeat(28)}`, `example.test/…/${'a'.repeat(28)}`],
+    ['https://example.test/one/two/three/four/five/page.html', 'example.test/…/page.html'],
+    [`https://example.test/${'a'.repeat(90)}`, `example.test/…/${'a'.repeat(44)}…`],
+  ]
+  for (const [href, label] of cases) expect(linkLabel(href), href).toBe(label)
 })

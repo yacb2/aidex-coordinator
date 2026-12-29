@@ -16,6 +16,7 @@ export type World = {
   whoWaits: number
   sweep: unknown
   day: unknown
+  status: unknown
   sweepWaits: number
   address: (to: string) => { to: string; coordinator: boolean }
   todo: (args: string[]) => unknown
@@ -63,7 +64,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     who: {
       kind, name: kind === 'coordinator' ? 'coordinator' : 'shop#40', coordinator: 'coordinator (2)', events: EVENTS, todo: false, tags: '',
     },
-    whoWaits: 0, sweep: swept(), day: ownDay(), sweepWaits: 0,
+    whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
     todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
     runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
@@ -104,6 +105,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
         if (w.sweepWaits > 0) await clock.sleep(w.sweepWaits)
         return w.sweep === 'fails' ? bad : ok({ sweep: w.sweep })
       }
+      if (args[0] === 'status') return w.status === 'fails' ? bad : ok({ status: w.status })
       return w.day === 'fails' ? bad : ok({ day: w.day })
     }
     if (verb === 'address') return ok(w.address(args[0]!))

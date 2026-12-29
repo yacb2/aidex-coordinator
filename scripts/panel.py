@@ -3,6 +3,7 @@
 
   panel.py who <session id>            kind (coordinator, worker, named, none), name, live coordinator, event names, to-dos, tags.sh
   panel.py data [sessions|day]         what the pane shows, from sweep.py and day.py, each with its own error
+  panel.py data status                 what the profile's status_command prints, for the foot of the pane
   panel.py address <to> <event>        where a report to <to> goes: a coordinator that handed off is replaced by the current one
   panel.py todo add|close|check [json] the profile's todo_command
 
@@ -33,6 +34,7 @@ SOCKET = re.compile(r"uds:.*/(\d+)\.sock$")
 # is the sweep (120), so its limit is above the two.
 TIMEOUTS = {"sweep.py": 50, "day.py": 240}
 TODO_TIMEOUT = 280
+STATUS_TIMEOUT = 60
 LOCK_WAIT, KEPT = 20, 300  # seconds: how long a second reader of the day waits, and how old the last result it takes may be
 
 
@@ -121,7 +123,7 @@ def who(session_id):
     return {"kind": prof.kind(p, name), "name": name, "coordinator": center["name"] if center else "", "coordinatorWhy": why,
             "coordinatorId": str(center.get("sessionId") or "") if shared else "",
             "events": event_names(path, p),
-            "todo": bool(p["todo_command"]), "tags": tags if os.path.isfile(tags) else ""}
+            "todo": bool(p["todo_command"]), "status": bool(p["status_command"]), "tags": tags if os.path.isfile(tags) else ""}
 
 
 def address(to, event):
@@ -180,6 +182,19 @@ def keep_day(out):
     tmp.replace(path)
 
 
+def in_group(argv, timeout, **options):
+    """(exit code, stdout, stderr) of a command in its own process group, ended whole at the limit; None when it reached it."""
+    child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                             start_new_session=True, **options)
+    try:
+        out, err = child.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)
+        child.communicate()
+        return None
+    return child.returncode, out, err
+
+
 def run_script(script):
     """(exit code, stdout, stderr) of a script of this plugin, asked for JSON. It runs in its own process group, ended whole at
     the limit. day.py also keeps a lock while it lives, also past the end of this process: no second one is started."""
@@ -189,18 +204,13 @@ def run_script(script):
             lock = take_day_lock()
             if lock is None:
                 return kept_day()
-        child = subprocess.Popen([sys.executable, "-I", str(HERE / script), "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 encoding="utf-8", errors="replace", start_new_session=True,
-                                 pass_fds=(lock.fileno(),) if lock else ())
-        try:
-            out, err = child.communicate(timeout=TIMEOUTS[script])
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
-            child.communicate()
+        ran = in_group([sys.executable, "-I", str(HERE / script), "--json"], TIMEOUTS[script],
+                       pass_fds=(lock.fileno(),) if lock else ())
+        if ran is None:
             return 1, "", f"{script} did not end in {TIMEOUTS[script]} s"
-        if lock and child.returncode == 0:
-            keep_day(out)
-        return child.returncode, out, err
+        if lock and ran[0] == 0:
+            keep_day(ran[1])
+        return ran
     except OSError as e:
         return 1, "", str(e)
     finally:
@@ -251,6 +261,31 @@ def day_data():
         return {"lines": out.rstrip("\n").split("\n")}
 
 
+def status_data():
+    """The JSON object that the status_command printed, or why there is none. The module reads its fields."""
+    path, p = profile()
+    if not p["status_command"]:
+        return {"error": "the profile names no status_command"}
+    try:
+        ran = in_group(p["status_command"], STATUS_TIMEOUT, cwd=path.parents[2])
+    except (OSError, ValueError) as e:
+        return {"error": str(e)[:200]}
+    if ran is None:
+        return {"error": f"status_command did not end in {STATUS_TIMEOUT} s"}
+    code, out, err = ran
+    try:
+        value = json.loads(out)
+    except ValueError:
+        value = None
+    if isinstance(value, dict) and value.get("error"):
+        return {"error": str(value["error"])[:200]}
+    if code:
+        return {"error": last_line(err, out) or f"status_command ended with {code}"}
+    if not isinstance(value, dict):
+        return {"error": "status_command printed no JSON object"}
+    return value
+
+
 def data(part):
     parts = {"sessions": ("sweep", sweep_data), "day": ("day", day_data)}
     return {key: read() for name, (key, read) in parts.items() if part in ("", name)}
@@ -281,6 +316,8 @@ def main(argv):
     try:
         if verb == "who" and len(args) == 1:
             out = who(args[0])
+        elif verb == "data" and args == ["status"]:
+            out = {"status": status_data()}
         elif verb == "data" and args in ([], ["sessions"], ["day"]):
             out = data(args[0] if args else "")
         elif verb == "address" and len(args) == 2:
@@ -288,7 +325,7 @@ def main(argv):
         elif verb == "todo" and args and args[0] in ("add", "close", "check") and len(args) <= 2:
             out = todo(args)
         else:
-            print("usage: panel.py who <id> | data [sessions|day] | address <to> <event> | todo add|close|check [json]", file=sys.stderr)
+            print("usage: panel.py who <id> | data [sessions|day|status] | address <to> <event> | todo add|close|check [json]", file=sys.stderr)
             return 2
     except (prof.ProfileError, Unread) as e:
         out = {"error": str(e)}

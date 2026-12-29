@@ -60,6 +60,14 @@ class Local(unittest.TestCase):
         (self.main / LOCAL).symlink_to(self.tmp / "nowhere")
         self.assertRaisesRegex(prof.ProfileError, r"coordinator\.local\.json", self.load)
 
+    def test_status_command_is_a_command(self):
+        self.assertEqual(self.load()["status_command"], [])
+        self.write(self.main, LOCAL, status_command=["~/status", "--all"])
+        self.assertEqual(self.load()["status_command"], [os.path.expanduser("~/status"), "--all"])
+        for value in ("status", [1], {}):
+            self.write(self.main, LOCAL, status_command=value)
+            self.assertRaisesRegex(prof.ProfileError, "status_command", self.load)
+
     def test_a_worktree_reads_that_of_its_main_checkout(self):
         self.write(self.main, "apps/web/" + SHARED, tiler_space="home")
         self.git("init", "-q")
