@@ -720,6 +720,7 @@ export const register: Register = on => {
           ))}
           {v.empty !== null && <Text>{v.empty}</Text>}
           {v.detached.length > 0 && <Text color="warning">{`NO WINDOW: ${v.detached.map(n => clean(n)).join(', ')}`}</Text>}
+          {known?.rows && (b.day?.waiting ?? 0) > 0 && <Text dimColor>{`waiting on others in the day list ${b.day!.waiting}`}</Text>}
           {!known?.rows && <Text dimColor>{`working ${working} · waiting on others ${waiting} · parked ${parked} · idle ${idle}`}</Text>}
         </Box>
         {b.status !== null && <Box flexGrow={1} />}

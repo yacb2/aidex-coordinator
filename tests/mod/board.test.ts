@@ -559,6 +559,9 @@ test('a question that a row of the list stands for is drawn there alone, told by
   expect(isDrawn(listOf(one, [T(-10)]))).toBe(false)
   // Heard later than it was written, or the other way round.
   expect([T(-8) - 1, T(-8), T(-12) + 1, T(-12)].map(at => isDrawn(listOf(one, [at])))).toEqual([false, true, false, true])
+  // A new question of the same kind takes the place of the one in the list.
+  const after = (ms: number) => listOf(asking([{ ...oneQuestion[0]!, at: T(-2) + ms }]), [T(-2.5)], -2)
+  expect([0, 1].map(ms => isDrawn(after(ms)))).toEqual([false, true])
   // A row of the session about anything else hides nothing.
   expect(isDrawn(listOf(one, [null]))).toBe(true)
   expect(isDrawn(listOf(one, [T(-60), null, null]))).toBe(true)

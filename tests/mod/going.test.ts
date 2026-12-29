@@ -87,13 +87,28 @@ test('one that was said to be working and parked since is parked', () => {
   expect([-6, -5, -4].map(at)).toEqual(['parked', 'working', 'working'])
 })
 
-test('one that the day list names waits on the owner there, and has no row here', () => {
-  const named = applyDay(board(listed(report('DONE', -20))), { app: { at: new Date(NOW).toISOString(), classes: [{ id: 'q', rows: [{ text: 'x', session: 'a' }] }] } })
-  expect(view(named, NOW).going).toEqual([])
+test('one that the day list names keeps its row, and is not to be closed', () => {
+  const named = (s: Listed) => applyDay(board(s), { app: { at: new Date(NOW).toISOString(), classes: [{ id: 'q', rows: [{ text: 'x', session: 'a' }] }] } })
+  expect(only(named(listed(report('DONE', -20))))).toMatchObject({ group: 'finished', open: 'the day list names it' })
+  expect(only(named(listed({ asks: [{ group: 'maybe', text: 'Shall I delete it?', at: T(-19) }] }))).group).toBe('idle')
+})
+
+test('what the coordinator said after a DONE decides: idle or really parked, it is done; anything else, it is not', () => {
+  const done = (more: Record<string, unknown> = {}) => board(listed({ ...report('DONE', -60), textAt: T(-59), ...more }))
+  const parked = { status: 'parked', updatedAt: T(-5), waitsOn: ['a message'] }
+  expect(only(set(done(), 'PARKED', -5)).isDone).toBe(false)
+  expect(only(set(done(parked), 'PARKED', -4)).isDone).toBe(true)
+  expect(only(set(done(parked), 'WORKING', -30, { line: 'new order', missing: 'the migration' })).isDone).toBe(false)
+  expect(only(set(done(parked), 'WAITING_ON_OTHERS', -30)).isDone).toBe(false)
+  // Its words after that line are of something new; those before it the coordinator saw.
+  const spoke = (min: number) => only(set(done({ textAt: T(min) }), 'IDLE', -30)).open
+  expect([-30, -29].map(spoke)).toEqual([null, 'it went on after its DONE'])
+  expect(only(done({ ...parked, status: 'waking' })).open).toBe('it is waking up')
 })
 
 test('the marks of a text are left out', () => {
   expect(only(board(listed({ text: '**Done:** the `form` is up' }))).text).toBe('Done: the form is up')
+  expect(only(board(listed({ text: 'see src/**/*.ts, 2**10' }))).text).toBe('see src/**/*.ts, 2**10')
 })
 
 test('one that waits on the owner, or is blocked, has its row above and none here', () => {
@@ -134,6 +149,13 @@ test('with rows, each session has one that opens its window', async ($, on) => {
   await ui.press({ key: 'open:AC-12' })
   await clock.settle()
   expect(w.toasts.join()).toContain('AC-12 is parked')
+})
+
+test('with rows, what the day list has waiting on others is still counted', async ($, on) => {
+  const day = { app: { at: new Date(NOW).toISOString(), classes: [{ id: 'waiting', rows: [{ text: 'x' }, { text: 'y' }] }] } }
+  const { clock } = world(on, 'coordinator', { who: who(true), sweep: sessions, day })
+  await start($, clock)
+  expect((await screen($)).text).toContain('waiting on others in the day list 2')
 })
 
 test('without rows, only the totals', async ($, on) => {

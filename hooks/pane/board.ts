@@ -388,16 +388,16 @@ const GOING: Going[] = ['working', 'waiting', 'finished', 'idle', 'parked']
 const SAME_TURN_MS = 10 * 60_000
 
 /** DONE was its last report, and neither the owner nor the coordinator said anything else of it after. */
-function isFinished(s: Listed, line: Line | undefined, group: Counted): boolean {
+function isFinished(s: Listed, line: Line | undefined): boolean {
   const done = s.report?.event === 'DONE' ? s.report.at : null
   if (done === null || s.status === 'busy' || (s.ownerAt ?? -1) > done) return false
-  return line === undefined || line.at <= done || group === 'idle' || group === 'parked'
+  return line === undefined || line.at <= done || line.group === 'IDLE' || (line.group === 'PARKED' && isParked(s))
 }
 
-const plain = (text: unknown) => said(typeof text === 'string' ? text.replace(/\*\*|`/g, '') : text)
+const plain = (text: unknown) => said(typeof text === 'string' ? text.replace(/(?<![\w/])\*\*(\S(?:.*?\S)?)\*\*(?![\w/])/g, '$1').replace(/`([^`]+)`/g, '$1') : text)
 
 /** The newest of what the coordinator wrote, its last report and its last words. Words of the turn of one of the first two add nothing. */
-function progressOf(s: Listed, line: Line | undefined, group: Counted, isFresh: boolean): Progress {
+function progressOf(s: Listed, line: Line | undefined, isFresh: boolean, isNamed: boolean): Progress {
   // A report later than the line may be of what was missing.
   const current = line !== undefined && line.at >= (s.report?.at ?? 0) ? line : undefined
   const known = current !== undefined && current.text !== '' ? { at: current.at, text: current.text }
@@ -408,10 +408,13 @@ function progressOf(s: Listed, line: Line | undefined, group: Counted, isFresh: 
   // What was missing may have come since: with the park, or with what it said later.
   const isOld = current !== undefined && (isParked(s) ? (s.updatedAt ?? 0) > current.at : spokeAfter(current.at))
   const missing = (isOld ? undefined : current?.missing) ?? (isParked(s) && waits !== '' ? clean(waits) : null)
-  const isDone = isFinished(s, line, group)
+  const isDone = isFinished(s, line)
   const reasons = [
     s.status === 'shell' ? 'a command of it still runs' : null,
-    spokeAfter(Math.max(s.report?.at ?? 0, current?.at ?? 0)) ? 'it went on after its DONE' : null,
+    // The coordinator saw what it said before that line.
+    spokeAfter(s.report?.at ?? 0) && (s.textAt ?? 0) > (current?.at ?? 0) ? 'it went on after its DONE' : null,
+    isNamed ? 'the day list names it' : null,
+    s.status === 'waking' ? 'it is waking up' : null,
     isFresh ? null : 'the session list is old',
     missing,
   ].filter(r => r !== null)
@@ -509,8 +512,8 @@ export function view(board: Board, now: number): View {
     if (line !== undefined && line.text !== '' && (line.at > listAt || !facts.some(f => covers(line, f)))) return false
     const times = day!.items.flatMap(i => (i.asked !== null && i.named.includes(name) ? [i.asked] : []))
     return facts.every(f => {
-      // The sweep keeps a time it could not tell as 0.
-      const n = times.findIndex(asked => f.at !== null && f.at > 0 && Math.abs(f.at - asked) < HEARD_LATE_MS)
+      // The sweep keeps a time it could not tell as 0. One asked after the list is another question, however close.
+      const n = times.findIndex(asked => f.at !== null && f.at > 0 && f.at <= listAt && Math.abs(f.at - asked) < HEARD_LATE_MS)
       return n >= 0 && times.splice(n, 1).length > 0
     })
   }
@@ -563,11 +566,8 @@ export function view(board: Board, now: number): View {
       const counted = groupOf(s, line)
       counts[counted]++
       group = counted
-      // One that a row of the day list names waits on the owner there.
-      if (!named.has(s.name)) {
-        const row = progressOf(s, line, counted, isFresh && board.sweepError === null)
-        going[row.isDone && !row.isParked ? 'finished' : counted].push(row)
-      }
+      const row = progressOf(s, line, isFresh && board.sweepError === null, named.has(s.name))
+      going[row.isDone && !row.isParked ? 'finished' : counted].push(row)
     }
     if (groups[s.name] !== 'needs') groups[s.name] = group
   }
