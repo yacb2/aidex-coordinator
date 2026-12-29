@@ -116,20 +116,29 @@ class Windows(Base):
         self.command("exit 0")
         self.now += attend.RETRY_MOST - 1
         self.assertEqual(self.opened(ask(1, name="AC-1")), [])
+        self.now += 1
+        self.assertEqual(self.opened(ask(1, name="AC-1")), ["AC-1"])
 
     def test_a_command_that_fails_slowly_ends_the_pass_and_waits_long(self):
         self.command("exit 1")
-        for want in (["AC-1", "AC-2"], ["AC-1"]):
-            shutil.rmtree(self.tmp / "config/tmp", ignore_errors=True)
-            took = [attend.SLOW - 1, attend.SLOW][want == ["AC-1"]]
-            with self.subTest(took), mock.patch.object(attend, "clock", self.slow(took)):
-                self.assertEqual(self.call(ask(1, name="AC-1"), ask(2, name="AC-2"))[2], want)
+        two = ask(1, name="AC-1"), ask(2, name="AC-2")
+        run = attend.subprocess.run
 
-    @staticmethod
-    def slow(took):
-        """A clock that goes on by `took` seconds at each look."""
-        at = iter(range(0, 10**6, took))
-        return lambda: next(at)
+        def slow(took):
+            def ran(*args, **more):
+                self.now += took
+                return run(*args, **more)
+            return mock.patch.object(attend.subprocess, "run", ran)
+
+        with slow(attend.SLOW - 1):
+            self.assertEqual(self.call(*two)[2], ["AC-1", "AC-2"])
+        shutil.rmtree(self.tmp / "config/tmp")
+        with slow(attend.SLOW):
+            self.assertEqual(self.call(*two)[2], ["AC-1"])
+        self.now += attend.RETRY_MOST - 1
+        self.assertEqual(self.call(two[0])[2], [])
+        self.now += 1
+        self.assertEqual(self.call(two[0])[2], ["AC-1"])
 
     def test_the_oldest_ask_first_and_each_session_by_its_id(self):
         a, b = ask(20, name="AC-1", sid="x"), ask(10, name="AC-2", sid="y")
@@ -175,6 +184,37 @@ class Windows(Base):
         self.call(ask(0, dialog=5))
         self.assertEqual(self.call(ask(0, dialog=5))[2], [])
         self.assertEqual(self.call(ask(0, dialog=6))[2], [NAME])
+
+    def test_an_ask_that_got_smaller_or_flips_between_two_times_waits_like_the_one_tried(self):
+        self.command("exit 1")
+        self.call(ask(100, dialog=50))
+        for less in (ask(100), ask(99), ask(0, dialog=50)):
+            self.now += 10
+            self.assertEqual(self.call(less)[2], [], less)
+        # Two coordinators in a handoff, with two times of one question.
+        self.assertEqual([len(self.call(ask(at))[2]) for at in (101, 100, 101, 100, 101)], [1, 0, 0, 0, 0])
+
+    def test_when_nobody_can_tell_whether_it_came_it_is_not_served(self):
+        with mock.patch.object(attend.window, "look", lambda script, name: None):
+            code, said, calls = self.call(ask())
+        self.assertEqual((code, said["opened"], list(said["failed"]), len(calls)), (0, [], [NAME], 1))
+        self.now += attend.RETRY_MOST - 1
+        self.assertEqual(self.call(ask())[2], [])
+        self.now += 1
+        self.assertEqual(self.opened(ask()), [NAME])
+
+    def test_a_pass_that_is_cut_in_the_middle_of_an_attach_keeps_the_try(self):
+        with mock.patch.object(attend, "attach", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.call(ask())
+        self.assertEqual(self.call(ask())[2], [])
+        self.now += attend.RETRY_MOST
+        self.assertEqual(self.opened(ask()), [NAME])
+
+    def test_a_clock_that_was_set_back_does_not_hold_it(self):
+        self.command("exit 1")
+        self.call(ask())
+        self.now -= 86400
+        self.assertEqual(len(self.call(ask())[2]), 1)
 
     def test_a_screen_that_locks_during_failures_and_unlocks_gets_its_window(self):
         self.command("exit 1")

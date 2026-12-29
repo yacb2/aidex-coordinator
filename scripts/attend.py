@@ -66,7 +66,9 @@ def attach(name):
     if r.returncode:
         return (r.stdout + r.stderr).strip().split("\n")[-1][:200] or f"exit {r.returncode}", "stop" if clock() - began >= SLOW else "soon"
     seen = window.look("sweep.py", name)
-    if seen and any(s["name"] == name and s["window"] == "none" for s in seen["sessions"]):
+    if seen is None:
+        return "nobody could tell whether its window came", "late"
+    if any(s["name"] == name and s["window"] == "none" for s in seen["sessions"]):
         return "the window command ended well, but no window shows the session", "late"
     return "", ""
 
@@ -124,25 +126,31 @@ def serve(asks, kept):
             elif state[ask["id"]].get("where") == "window":
                 del state[ask["id"]]
     save()
-    asked = {a["id"]: [a[k] for k in KINDS] for a in asks}
+
+    def is_newer(ask, times):
+        return any(ask[k] > times.get(k, 0) for k in KINDS)
 
     def is_due(ask):
         seen = state.get(ask["id"], {})
-        return any(ask[k] > seen.get(k, 0) for k in KINDS) and (seen.get("tried") != asked[ask["id"]] or clock() >= seen.get("retry", 0))
+        ahead = seen.get("retry", 0) - clock()  # more than the longest wait: the clock was set back
+        return is_newer(ask, seen) and (is_newer(ask, seen.get("tried", {})) or not 0 < ahead <= RETRY_MOST)
 
     want = [a for a in asks if a["where"] == "none" and is_due(a)]
     for ask in sorted(want, key=lambda a: max(a[k] for k in KINDS)):
         if is_locked():  # looked at each time: it may be locked while the window before opens
             out["locked"] = True
             break
+        # Kept before the attach, which may be cut: the terminal may hold its request all the same.
+        seen = state.setdefault(ask["id"], {})
+        last = seen.get("tried", {})
+        seen.update(tries=1 if is_newer(ask, last) else seen.get("tries", 0) + 1, tried={k: max(ask[k], last.get(k, 0)) for k in KINDS},
+                    retry=clock() + RETRY_MOST)
+        save()
         why, then = attach(ask["name"])
-        if why:
+        if why:  # not served: a terminal that does not answer for a while must not cost the window
             out["failed"][ask["name"]] = why
-            # Not served: a terminal that does not answer for a while must not cost the window.
-            seen, tried = state.setdefault(ask["id"], {}), asked[ask["id"]]
-            tries = seen.get("tries", 0) + 1 if seen.get("tried") == tried else 1
-            wait = RETRY_MOST if then != "soon" else min(RETRY * 2 ** min(tries - 1, 10), RETRY_MOST)
-            seen.update(tries=tries, tried=tried, retry=clock() + wait)
+            wait = min(RETRY * 2 ** min(seen["tries"] - 1, 10), RETRY_MOST) if then == "soon" else RETRY_MOST
+            seen["retry"] = clock() + wait
         else:
             out["opened"].append(ask["name"])
             had(ask, "window")
