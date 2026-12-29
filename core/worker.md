@@ -23,6 +23,7 @@ exactly `[<your session name>] <EVENT>: <one line>`.
 | RESUMED | `from <predecessor's name>`, a successor's first act, with any POSTED or DONE the brief shows as not sent |
 | RESTARTING | `continue with <the exact next step>`, your last message before a restart; you get the step back once up |
 
+Send a report alone, in its own step, before the step that opens a dialog: a call beside a dialog may be skipped. Send a skipped one again.
 OWNER-TURN is sent for you, never by hand. When a send fails, look up the live name and send it again; about a session that is gone, ask
 the coordinator.
 

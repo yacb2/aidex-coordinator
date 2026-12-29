@@ -40,6 +40,7 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   a question with no such row, a block, a park error, an open dialog, a line that the coordinator set after the list, two live sessions with that
   name, or a list with no time or that could not be read. A row opens its session's window or its web link; a parked one says how to wake it. `/waiting [refresh]` closes, opens or reads it
   again; the coordinator corrects a row with `set_rows`, and with a `todo_command` it has `add_todo` and `close_todo`.
+  These calls pass the permission check like any other: auto mode judges them, and a mode that asks asks for them.
   Each thing that waits stays until its own event settles it: a question by `POSTED`, `DONE`, the owner writing there or `set_rows`; a block also by
   `UPDATE`; the coordinator's own line by `set_rows` or the owner writing there. That line is the text of the row of its session: what the session asked
   before it is not drawn, and what it asks later is drawn under it.

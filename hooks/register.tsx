@@ -259,7 +259,7 @@ async function openPane($: EngineInterface, self: Who) {
       inputSchema: {
         type: 'object',
         properties: {
-          text: { type: 'string', description: 'One plain sentence' },
+          text: { type: 'string', description: 'One plain sentence, 200 characters at most' },
           check: { type: 'object', properties: { kind: { type: 'string' }, arg: { type: 'string' } }, required: ['kind', 'arg'] },
         },
         required: ['text'],
@@ -466,7 +466,8 @@ export const register: Register = on => {
     return { text: 'Pane opened.' }
   })
 
-  on('tool.call', { tool: `${TOOL}set_rows` }, async ($, e) => {
+  // Our own tools answer at tool.run, once the call is allowed: at tool.call a guard of the organization's may refuse what they run.
+  on('tool.run', { tool: `${TOOL}set_rows` }, async ($, e) => {
     const now = await $.clock.now()
     let out = { error: 'not applied' } as ReturnType<typeof applyRows>
     await update($, board, (b: Board) => {
@@ -478,7 +479,7 @@ export const register: Register = on => {
     return { result: out.text }
   })
 
-  on('tool.call', { tool: `${TOOL}add_todo` }, async ($, e) => {
+  on('tool.run', { tool: `${TOOL}add_todo` }, async ($, e) => {
     const { text, check } = e as { text?: unknown; check?: { kind?: unknown; arg?: unknown } }
     if (typeof text !== 'string' || text.trim() === '') return { deny: 'text must be a non-empty string' }
     if (check != null && (typeof check.kind !== 'string' || typeof check.arg !== 'string')) return { deny: 'check must be {kind, arg}' }
@@ -489,7 +490,7 @@ export const register: Register = on => {
     return { result: JSON.stringify(out) }
   })
 
-  on('tool.call', { tool: `${TOOL}close_todo` }, async ($, e) => {
+  on('tool.run', { tool: `${TOOL}close_todo` }, async ($, e) => {
     const { id, by } = e as { id?: unknown; by?: unknown }
     if (!(Number.isInteger(id) && (id as number) >= 1) && !(typeof id === 'string' && id !== '')) return { deny: 'id is missing' }
     if (by != null && by !== 'owner') return { deny: "by must be 'owner' when given" }

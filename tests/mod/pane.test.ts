@@ -218,7 +218,7 @@ test('set_rows corrects a row, a newer report outranks it, and a wrong row is re
   await start($, clock)
   const set = (group: unknown, line = 'just a status') =>
     $.tool.call({ tool: 'mcp__aidex-coordinator__set_rows', rows: [{ session: 'shop#40', group, line }] })
-  expect((await set('LATER')).deny).toContain('rows[0].group')
+  expect((await set('LATER')).text).toContain('rows[0].group')
   await set('WAITING_ON_OTHERS')
   let text = (await screen($)).text
   expect(text).not.toContain('ends in a question')
@@ -472,13 +472,28 @@ test('to-do tools exist only with a todo_command, and call it through panel.py',
   expect(w.tools).toEqual(['set_rows', 'add_todo', 'close_todo'])
   expect(panel(w.runs, 'todo', 'check')).toHaveLength(1)
   const added = await $.tool.call({ tool: 'mcp__aidex-coordinator__add_todo', text: 'call acme' })
-  expect(added.deny).toBeUndefined()
+  expect(added.isError).toBeUndefined()
   expect(JSON.parse(panel(w.runs, 'todo', 'add')[0]![5]!)).toEqual({ text: 'call acme', session: 'coordinator' })
-  expect((await $.tool.call({ tool: 'mcp__aidex-coordinator__add_todo', text: '  ' })).deny).toContain('text')
-  expect((await $.tool.call({ tool: 'mcp__aidex-coordinator__close_todo', id: 9, by: 'owner' })).deny).toBe('no such id')
+  expect((await $.tool.call({ tool: 'mcp__aidex-coordinator__add_todo', text: '  ' })).text).toContain('text must be')
+  expect((await $.tool.call({ tool: 'mcp__aidex-coordinator__close_todo', id: 9, by: 'owner' })).text).toBe('no such id')
   expect(JSON.parse(panel(w.runs, 'todo', 'close')[0]![5]!)).toEqual({ id: 9, by: 'owner' })
   await clock.advance(120_000)
   expect(panel(w.runs, 'todo', 'check')).toHaveLength(2)
+})
+
+test('a call of our own tools that is not allowed runs nothing', async ($, on) => {
+  on('tool.check', { tool: /^mcp__aidex-coordinator__/ }, () => ({ decision: 'deny', reason: 'not allowed' }))
+  const { w, clock } = world(on, 'coordinator', { todo: () => ({ id: 3, closed: [] }) })
+  w.who = { ...(w.who as object), todo: true }
+  await start($, clock)
+
+  const refused = { isError: true, text: 'not allowed' }
+  const rows = [{ session: 'shop#40', group: 'PARKED', line: 'x' }]
+  expect(await $.tool.call({ tool: 'mcp__aidex-coordinator__set_rows', rows })).toMatchObject(refused)
+  expect(await $.tool.call({ tool: 'mcp__aidex-coordinator__add_todo', text: 'call acme' })).toMatchObject(refused)
+  expect(await $.tool.call({ tool: 'mcp__aidex-coordinator__close_todo', id: 3 })).toMatchObject(refused)
+  expect(panel(w.runs, 'todo', 'add')).toHaveLength(0)
+  expect(panel(w.runs, 'todo', 'close')).toHaveLength(0)
 })
 
 test('/waiting closes and opens the pane, and refresh reads again', async ($, on) => {
