@@ -57,10 +57,10 @@ export type LineGroup = 'NEEDS_YOU' | 'WORKING' | 'WAITING_ON_OTHERS' | 'IDLE' |
 /** What the coordinator says of a session, and what is `missing` for it to finish; `openedAt` and `movedAt` as in `Held`. */
 export type Line = { group: LineGroup; text: string; missing?: string; at: number; openedAt?: number | null; movedAt?: number }
 
-/** `gloss`, `note`, `since` and `minutes` are what only a day command says. */
+/** `gloss`, `note`, `since`, `asked` (when the question it stands for was) and `minutes` are what only a day command says. */
 export type Item = {
   text: string; label: string | null; gloss: string | null; named: string[]; session: string | null; url: string | null
-  at: number | null; note: string | null; since: string | null; minutes: number | null
+  at: number | null; note: string | null; asked: number | null; since: string | null; minutes: number | null
 }
 
 export type DayView = {

@@ -24,6 +24,7 @@ const said = (text: unknown) => clean(typeof text === 'string' ? shorten(text) :
 
 export const DAY_STALE_MS = 10 * 60_000
 const SWEEP_STALE_MS = 2 * 60_000
+const HEARD_LATE_MS = 2 * 60_000 // a question has the time of the transcript, or that of the message that brought it
 const QUESTIONS = ['NEEDS-OWNER', 'PAGE-READY'] // the owner's
 const BLOCKS = ['BLOCKED', 'NEEDS-TOOL'] // the coordinator's
 const ENVELOPE = /<cross-session-message\b((?:"[^"]*"|[^">])*)>([\s\S]*?)<\/cross-session-message>/g
@@ -220,6 +221,7 @@ function appView(app: any): DayView {
         url: webHref(r.url),
         at: null,
         note: str(r.note),
+        asked: Number.isFinite(r.asked) ? r.asked : typeof r.asked === 'string' && !Number.isNaN(Date.parse(r.asked)) ? Date.parse(r.asked) : null,
         since: str(r.since),
         minutes: typeof r.minutes === 'number' ? r.minutes : null,
       })
@@ -249,6 +251,7 @@ export function applyDay(board: Board, answer: unknown): Board {
         url: webHref(r.url),
         at: typeof r.at === 'number' ? r.at : null,
         note: null,
+        asked: null,
         since: null,
         minutes: null,
       })),
@@ -269,7 +272,7 @@ function statusItem(value: unknown): StatusItem[] {
 /** What a status_command printed, or why there is nothing to show of it. A row with no item is left out. */
 export function applyStatus(board: Board, answer: unknown): Board {
   const given = answer as { error?: unknown; title?: unknown; at?: unknown; rows?: unknown } | null
-  if (given?.error !== undefined || !Array.isArray(given?.rows)) {
+  if (given?.error || !Array.isArray(given?.rows)) {
     const error = clean(given?.error) || 'status_command printed no rows'
     return { ...board, status: { title: board.status?.title ?? STATUS_TITLE, at: null, rows: [], error } }
   }
@@ -338,7 +341,8 @@ const TITLES: [Kind, string][] = [['decision', 'Your decision'], ['page', 'Page 
 /** How one session goes, when nothing of it waits on the owner: the last thing said of it, and when; what is still missing. */
 export type Progress = {
   name: string; at: number | null; text: string; missing: string | null
-  /** Only of a finished one: why it is still open, or null when nothing known keeps it. */
+  isDone: boolean
+  /** Of one that is done: why it stays, or null when nothing known keeps it. */
   open: string | null
   isParked: boolean
 }
@@ -372,7 +376,9 @@ const isParked = (s: Listed) => s.status === 'parked' || s.status === 'waking'
 /** The group of a session that has no item drawn. */
 function groupOf(s: Listed, line: Line | undefined): Counted {
   const lined = line === undefined ? 'needs' : LINE_TO[line.group]
-  if (lined !== 'needs') return lined
+  // A park is newer than what was said to be going on.
+  const isOver = isParked(s) && line !== undefined && lined === 'working' && (s.updatedAt ?? 0) > line.at
+  if (lined !== 'needs' && !isOver) return lined
   if (s.status === 'busy') return 'working'
   if (isParked(s)) return 'parked'
   return s.report?.event === 'POSTED' ? 'waiting' : 'idle'
@@ -381,29 +387,37 @@ function groupOf(s: Listed, line: Line | undefined): Counted {
 const GOING: Going[] = ['working', 'waiting', 'finished', 'idle', 'parked']
 const SAME_TURN_MS = 10 * 60_000
 
-/** DONE was its last report and nothing came after it: no message of the owner's, no work, no other word of the coordinator. */
+/** DONE was its last report, and neither the owner nor the coordinator said anything else of it after. */
 function isFinished(s: Listed, line: Line | undefined, group: Counted): boolean {
   const done = s.report?.event === 'DONE' ? s.report.at : null
-  if (done === null || isParked(s) || s.status === 'busy' || (s.ownerAt ?? -1) > done) return false
-  return line === undefined || line.at <= done || group === 'idle'
+  if (done === null || s.status === 'busy' || (s.ownerAt ?? -1) > done) return false
+  return line === undefined || line.at <= done || group === 'idle' || group === 'parked'
 }
 
-/** The newest of what the coordinator wrote, its last report and its last words. Words of the turn of one of the first two
- *  add nothing, and those after a DONE say less than it. */
-function progressOf(s: Listed, line: Line | undefined, going: Going): Progress {
-  const reportAt = s.report?.at ?? 0
+const plain = (text: unknown) => said(typeof text === 'string' ? text.replace(/\*\*|`/g, '') : text)
+
+/** The newest of what the coordinator wrote, its last report and its last words. Words of the turn of one of the first two add nothing. */
+function progressOf(s: Listed, line: Line | undefined, group: Counted, isFresh: boolean): Progress {
   // A report later than the line may be of what was missing.
-  const current = line !== undefined && line.at >= reportAt ? line : undefined
+  const current = line !== undefined && line.at >= (s.report?.at ?? 0) ? line : undefined
   const known = current !== undefined && current.text !== '' ? { at: current.at, text: current.text }
-    : s.report?.at != null && s.report.body !== '' ? { at: s.report.at, text: said(s.report.body) } : null
-  const isNewer = known === null || going !== 'finished' && (s.textAt ?? 0) > known.at + SAME_TURN_MS
-  const last = isNewer && s.text ? { at: s.textAt ?? null, text: said(s.text) } : known
-  const waits = isParked(s) ? (s.waitsOn ?? []).filter(w => w !== 'a message').map(w => said(w)).join(', ') : ''
-  const missing = current?.missing ?? (waits === '' ? null : clean(waits))
-  const why = s.status === 'shell' ? 'a command of it still runs' : missing
+    : s.report?.at != null && s.report.body !== '' ? { at: s.report.at, text: plain(s.report.body) } : null
+  const spokeAfter = (at: number) => Boolean(s.text) && (s.textAt ?? 0) > at + SAME_TURN_MS
+  const last = (known === null || spokeAfter(known.at)) && s.text ? { at: s.textAt ?? null, text: plain(s.text) } : known
+  const waits = (s.waitsOn ?? []).filter(w => w !== 'a message').map(w => said(w)).join(', ')
+  // What was missing may have come since: with the park, or with what it said later.
+  const isOld = current !== undefined && (isParked(s) ? (s.updatedAt ?? 0) > current.at : spokeAfter(current.at))
+  const missing = (isOld ? undefined : current?.missing) ?? (isParked(s) && waits !== '' ? clean(waits) : null)
+  const isDone = isFinished(s, line, group)
+  const reasons = [
+    s.status === 'shell' ? 'a command of it still runs' : null,
+    spokeAfter(Math.max(s.report?.at ?? 0, current?.at ?? 0)) ? 'it went on after its DONE' : null,
+    isFresh ? null : 'the session list is old',
+    missing,
+  ].filter(r => r !== null)
   return {
-    name: s.name, at: last?.at ?? null, text: last?.text ?? 'Nothing said yet', isParked: isParked(s),
-    missing: going === 'finished' ? null : missing, open: going === 'finished' ? why : null,
+    name: s.name, at: last?.at ?? null, text: last?.text ?? 'Nothing said yet', isParked: isParked(s), isDone,
+    missing: isDone && !isParked(s) ? null : missing, open: isDone && reasons.length > 0 ? reasons.join('; ') : null,
   }
 }
 
@@ -485,16 +499,20 @@ export function view(board: Board, now: number): View {
     }
   }
 
-  /** A session whose every question the day list names is drawn there alone. In doubt it stays: a double is better than a lost question. */
+  /** Whether the day list draws all that this session asks: each question by a row of its own that says when it was `asked`. A row that only
+   *  names the session may be of anything, so without that time both are drawn: a double is better than a lost question. */
   const isInList = (name: string, facts: Fact[], line: Line | undefined): boolean => {
-    if (listAt === null || (byName.get(name)?.length ?? 0) > 1) return false
+    if (listAt === null || facts.length === 0 || (byName.get(name)?.length ?? 0) > 1) return false
     // A block, a dialog, a park error or a maybe is no question that the list could name.
     if (facts.some(f => f.kind === 'blocked' || f.badge !== undefined || f.label !== undefined)) return false
-    const times = [...facts.map(f => f.at), ...(line === undefined ? [] : [line.at])]
-    // No time, or 0 as the sweep's is kept, cannot be told older than the list.
-    if (!times.every(at => at !== null && at > 0 && at <= listAt)) return false
-    const open = line === undefined ? facts.length : 1 + facts.filter(f => !covers(line, f)).length
-    return open <= day!.items.filter(i => i.named.includes(name)).length
+    // The coordinator's words stand for the question under them, unless they came after the list.
+    if (line !== undefined && line.text !== '' && (line.at > listAt || !facts.some(f => covers(line, f)))) return false
+    const times = day!.items.flatMap(i => (i.asked !== null && i.named.includes(name) ? [i.asked] : []))
+    return facts.every(f => {
+      // The sweep keeps a time it could not tell as 0.
+      const n = times.findIndex(asked => f.at !== null && f.at > 0 && Math.abs(f.at - asked) < HEARD_LATE_MS)
+      return n >= 0 && times.splice(n, 1).length > 0
+    })
   }
 
   /** One row for each session: under a line of the coordinator, only what came after it is drawn, and what is no question of the session's. */
@@ -545,8 +563,11 @@ export function view(board: Board, now: number): View {
       const counted = groupOf(s, line)
       counts[counted]++
       group = counted
-      const own = isFinished(s, line, counted) ? 'finished' : counted
-      going[own].push(progressOf(s, line, own))
+      // One that a row of the day list names waits on the owner there.
+      if (!named.has(s.name)) {
+        const row = progressOf(s, line, counted, isFresh && board.sweepError === null)
+        going[row.isDone && !row.isParked ? 'finished' : counted].push(row)
+      }
     }
     if (groups[s.name] !== 'needs') groups[s.name] = group
   }
@@ -570,7 +591,7 @@ export function view(board: Board, now: number): View {
   const goes = GOING.map(group => ({ group, rows: going[group].sort(newestFirst) })).filter(g => g.rows.length > 0)
   const stuck = rows.filter(e => e.kind === 'blocked')
   const timed = entries.flatMap(e => (e.minutes === null ? [] : [e.minutes]))
-  const total = timed.length > 0 ? ` · about ${timed.reduce((sum, m) => sum + m, 0)} min` : ''
+  const total = timed.length > 0 ? ` · about ${Math.round(timed.reduce((sum, m) => sum + m, 0))} min` : ''
   const waits = entries.length === 1 ? '1 thing waits' : `${entries.length} things wait`
   const heading = entries.length > 0 ? `NOW · ${waits} on you${total}` : null
 

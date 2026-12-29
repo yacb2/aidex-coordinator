@@ -638,9 +638,9 @@ export const register: Register = on => {
                     <Text dimColor>{age(p.at, now)}</Text>
                   </Box>
                 </Box>
-                {group === 'finished' && (p.open === null
-                  ? <Text color="success">CAN BE CLOSED</Text>
-                  : <Text color="warning">{`STILL OPEN: ${p.open}`}</Text>)}
+                {p.isDone && (p.open !== null && !p.isParked
+                  ? <Text color="warning">{`STILL OPEN: ${p.open}`}</Text>
+                  : p.open === null && <Text color="success">{p.isParked ? 'FINISHED, WAITS FOR NOTHING' : 'CAN BE CLOSED'}</Text>)}
                 <Text>{p.text}</Text>
                 {p.missing !== null && <Text dimColor>{`${group === 'parked' ? 'Waits for' : 'Missing'}: ${p.missing}`}</Text>}
               </Box>
@@ -720,7 +720,7 @@ export const register: Register = on => {
           ))}
           {v.empty !== null && <Text>{v.empty}</Text>}
           {v.detached.length > 0 && <Text color="warning">{`NO WINDOW: ${v.detached.map(n => clean(n)).join(', ')}`}</Text>}
-          <Text dimColor>{`working ${working} · waiting on others ${waiting} · parked ${parked} · idle ${idle}`}</Text>
+          {!known?.rows && <Text dimColor>{`working ${working} · waiting on others ${waiting} · parked ${parked} · idle ${idle}`}</Text>}
         </Box>
         {b.status !== null && <Box flexGrow={1} />}
         {b.status !== null && footer(b.status)}

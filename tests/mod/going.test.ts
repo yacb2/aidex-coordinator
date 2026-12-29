@@ -1,7 +1,7 @@
 // How each session goes, for a profile that asks for a row for each: the last thing said, what is missing, whether it can be closed.
 import { expect, test } from 'claude-code/testing'
 
-import { EMPTY, applyRows, applySweep, view } from '../../hooks/pane/board'
+import { EMPTY, applyDay, applyRows, applySweep, view } from '../../hooks/pane/board'
 import type { Board, Listed } from '../../types'
 import { EVENTS, NOW, ownDay, screen, session, start, swept, world } from './world'
 
@@ -40,7 +40,11 @@ test('what is missing is of the line, until a newer report; a parked one waits f
   const parked = (waitsOn: string[]) => listed({ status: 'parked', waitsOn })
   expect(missing(board(parked(['pr acme/shop#40', 'until 2026-02-01', 'a message'])))).toBe('pr acme/shop#40, until 2026-02-01')
   expect(missing(board(parked(['a message'])))).toBe(null)
-  expect(missing(lined(-5, parked(['pr acme/shop#40'])))).toBe('the review')
+  // Set before the park, or before what it said later, it may have come since.
+  const parkedAt = (min: number) => ({ ...parked(['pr acme/shop#40']), updatedAt: T(min) }) as Listed
+  expect([-6, -5, -4].map(min => missing(lined(-5, parkedAt(min))))).toEqual(['the review', 'the review', 'pr acme/shop#40'])
+  const spoke = (min: number) => listed({ ...report('UPDATE', -120), textAt: T(min) })
+  expect([-50, -49].map(min => missing(lined(-60, spoke(min))))).toEqual(['the review', null])
 })
 
 test('a finished one can be closed unless something known keeps it', () => {
@@ -51,13 +55,45 @@ test('a finished one can be closed unless something known keeps it', () => {
   expect(got(done({ ownerAt: T(-20) }))).toEqual(['finished', null])
   expect(got(done({ ownerAt: T(-20) + 1 }))[0]).toBe('idle')
   expect(got(done({ status: 'busy' }))[0]).toBe('working')
-  expect(got(done({ status: 'parked' }))[0]).toBe('parked')
+  expect(got(done({ textAt: T(-10) }))).toEqual(['finished', null]) // the words of its turn
+  expect(got(done({ textAt: T(-10) + 1 }))).toEqual(['finished', 'it went on after its DONE'])
+  expect(got(set(done({ status: 'shell' }), 'IDLE', -5, { missing: 'kept for Friday' })))
+    .toEqual(['finished', 'a command of it still runs; kept for Friday'])
   expect(got(board(listed(report('UPDATE', -20))))[0]).toBe('idle')
   expect(got(board(listed(report('POSTED', -20))))[0]).toBe('waiting')
   expect(got(set(done(), 'IDLE', -5))).toEqual(['finished', null])
   expect(got(set(done(), 'IDLE', -5, { missing: 'the owner keeps it for Friday' }))).toEqual(['finished', 'the owner keeps it for Friday'])
   expect(got(set(done(), 'WORKING', -5))[0]).toBe('working')
   expect(got(set(done(), 'WORKING', -21))[0]).toBe('finished') // DONE came after it
+})
+
+test('a list of sessions that is old, or could not be read again, closes nothing', () => {
+  const done = board(listed(report('DONE', -20)))
+  const open = (b: Board, at: number) => view(b, at).going[0]!.rows[0]!.open
+  expect(open(done, T(2))).toBe(null)
+  expect(open(done, T(2) + 1)).toBe('the session list is old')
+  expect(open(applySweep(done, { error: 'down' }, T(1)), T(1))).toBe('the session list is old')
+})
+
+test('a parked one that finished and waits for nothing says so; one that waits does not', () => {
+  const parked = (more: Record<string, unknown>) => only(board(listed({ status: 'parked', updatedAt: T(-15), waitsOn: ['a message'], ...more })))
+  expect(parked(report('DONE', -20))).toMatchObject({ group: 'parked', isDone: true, open: null })
+  expect(parked({ ...report('DONE', -20), waitsOn: ['until 2026-02-01', 'a message'] })).toMatchObject({ isDone: true, open: 'until 2026-02-01' })
+  expect(parked(report('POSTED', -20)).isDone).toBe(false)
+})
+
+test('one that was said to be working and parked since is parked', () => {
+  const at = (min: number) => only(set(board(listed({ status: 'parked', updatedAt: T(-5) })), 'WORKING', min)).group
+  expect([-6, -5, -4].map(at)).toEqual(['parked', 'working', 'working'])
+})
+
+test('one that the day list names waits on the owner there, and has no row here', () => {
+  const named = applyDay(board(listed(report('DONE', -20))), { app: { at: new Date(NOW).toISOString(), classes: [{ id: 'q', rows: [{ text: 'x', session: 'a' }] }] } })
+  expect(view(named, NOW).going).toEqual([])
+})
+
+test('the marks of a text are left out', () => {
+  expect(only(board(listed({ text: '**Done:** the `form` is up' }))).text).toBe('Done: the form is up')
 })
 
 test('one that waits on the owner, or is blocked, has its row above and none here', () => {
@@ -75,9 +111,9 @@ test('set_rows takes what is missing as text only', () => {
 
 const sessions = swept(
   session('acme web', { status: 'busy', ...report('UPDATE', -3, 'the form is drawn') }),
-  session('acme api', { ...report('DONE', -30, 'merged') }),
-  session('acme doc', { status: 'shell', ...report('DONE', -40, 'published') }),
-  session('AC-12', { status: 'parked', waitsOn: ['pr acme/shop#40', 'a message'], ...report('POSTED', -50, 'review up'), textAt: T(-45) }),
+  session('acme api', { ...report('DONE', -30, 'merged'), textAt: T(-29) }),
+  session('acme doc', { status: 'shell', ...report('DONE', -40, 'published'), textAt: T(-39) }),
+  session('AC-12', { status: 'parked', waitsOn: ['pr acme/shop#40', 'a message'], updatedAt: T(-44), ...report('POSTED', -50, 'review up'), textAt: T(-45) }),
 )
 const who = (rows: boolean) => ({ kind: 'coordinator', name: 'coordinator', coordinator: '', events: EVENTS, todo: false, tags: '', rows })
 
@@ -86,11 +122,12 @@ test('with rows, each session has one that opens its window', async ($, on) => {
   await start($, clock)
   const { ui, text } = await screen($)
   const order = ['WORKING  1', 'acme web', 'the form is drawn', 'FINISHED  2', 'acme api', 'CAN BE CLOSED', 'merged', 'acme doc',
-    'STILL OPEN: a command of it still runs', 'PARKED  1', 'AC-12', 'review up', 'Waits for: pr acme/shop#40', 'working 1 ·']
+    'STILL OPEN: a command of it still runs', 'PARKED  1', 'AC-12', 'review up', 'Waits for: pr acme/shop#40']
   const places = order.map(o => text.indexOf(o))
   expect(order.filter(o => !text.includes(o))).toEqual([])
   expect([...places].sort((a, b) => a - b)).toEqual(places)
   expect(text).toContain('Nothing waits on you')
+  expect(text).not.toContain('working 1 ·')
   await ui.press({ key: 'open:acme api' })
   await clock.settle()
   expect(w.runs.some(a => String(a[2]).endsWith('/window.py') && a[4] === 'acme api')).toBe(true)
