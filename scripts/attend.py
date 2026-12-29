@@ -5,8 +5,9 @@ dialog that is up, 0 for none, and where it shows: "window", "none" or "parked".
 
 One window for each ask: it keeps, by session, the newest question and dialog that had one, so a window that the owner closed comes back
 only when that session asks again. A park that took a window away makes it forget what the session had: the owner did not close that one.
-Behind a locked screen nothing is opened and nothing is kept, so it opens after the unlock. An attach that fails is tried TRIES times for
-one ask; one that ends well and leaves the session with no window is not, it could open two. Prints JSON: opened, failed, locked.
+Behind a locked screen nothing is opened and nothing is kept, so it opens after the unlock. An ask whose window did not come is not served:
+it is tried again, each time later, and one whose window command ended well only after a good while, or two could open. Prints JSON: opened,
+failed, locked.
 Exit: 0 done, 1 cannot, 2 wrong call.
 """
 import fcntl
@@ -16,6 +17,7 @@ import pathlib
 import plistlib
 import subprocess
 import sys
+import time
 from xml.parsers.expat import ExpatError
 
 sys.dont_write_bytecode = True
@@ -25,9 +27,12 @@ import coordinator_profile as prof  # noqa: E402
 import sweep  # noqa: E402
 import window  # noqa: E402
 
-TRIES = 3
+RETRY, RETRY_MOST = 60, 600  # seconds until an ask whose window did not come is tried again, doubling up to the second
+SLOW = 30  # seconds: a window command that fails after that long found a terminal that does not answer, and may have left it a request
 KINDS = ("question", "dialog")
 LIMIT = 180  # seconds for one window: above the 120 that a request to a terminal that hangs may wait, or a second one would be queued
+
+clock = time.time
 
 
 def is_locked():
@@ -50,18 +55,19 @@ def asks_of(text):
 
 
 def attach(name):
-    """('' or why the window did not come, what to do then: "again" in another pass, "never", or "stop" with the ones after it too)."""
+    """('' or why the window did not come, what to do then: "soon" for another try, "late", or "stop": late, and the ones after it too)."""
+    began = clock()
     try:
         r = subprocess.run([sys.executable, "-I", str(HERE / "window.py"), "attach", name], capture_output=True, text=True, timeout=LIMIT)
     except subprocess.TimeoutExpired:
         return f"the window command did not end in {LIMIT} s", "stop"
     except OSError as e:
-        return str(e)[:200], "again"
+        return str(e)[:200], "soon"
     if r.returncode:
-        return (r.stdout + r.stderr).strip().split("\n")[-1][:200] or f"exit {r.returncode}", "again"
+        return (r.stdout + r.stderr).strip().split("\n")[-1][:200] or f"exit {r.returncode}", "stop" if clock() - began >= SLOW else "soon"
     seen = window.look("sweep.py", name)
     if seen and any(s["name"] == name and s["window"] == "none" for s in seen["sessions"]):
-        return "the window command ended well, but no window shows the session", "never"
+        return "the window command ended well, but no window shows the session", "late"
     return "", ""
 
 
@@ -118,7 +124,13 @@ def serve(asks, kept):
             elif state[ask["id"]].get("where") == "window":
                 del state[ask["id"]]
     save()
-    want = [a for a in asks if a["where"] == "none" and any(a[k] > state.get(a["id"], {}).get(k, 0) for k in KINDS)]
+    asked = {a["id"]: [a[k] for k in KINDS] for a in asks}
+
+    def is_due(ask):
+        seen = state.get(ask["id"], {})
+        return any(ask[k] > seen.get(k, 0) for k in KINDS) and (seen.get("tried") != asked[ask["id"]] or clock() >= seen.get("retry", 0))
+
+    want = [a for a in asks if a["where"] == "none" and is_due(a)]
     for ask in sorted(want, key=lambda a: max(a[k] for k in KINDS)):
         if is_locked():  # looked at each time: it may be locked while the window before opens
             out["locked"] = True
@@ -126,10 +138,11 @@ def serve(asks, kept):
         why, then = attach(ask["name"])
         if why:
             out["failed"][ask["name"]] = why
-            seen, tried = state.setdefault(ask["id"], {}), [ask[k] for k in KINDS]
-            seen.update(tries=seen.get("tries", 0) + 1 if seen.get("tried") == tried else 1, tried=tried)
-            if then == "never" or seen["tries"] >= TRIES:
-                had(ask, "none")
+            # Not served: a terminal that does not answer for a while must not cost the window.
+            seen, tried = state.setdefault(ask["id"], {}), asked[ask["id"]]
+            tries = seen.get("tries", 0) + 1 if seen.get("tried") == tried else 1
+            wait = RETRY_MOST if then != "soon" else min(RETRY * 2 ** min(tries - 1, 10), RETRY_MOST)
+            seen.update(tries=tries, tried=tried, retry=clock() + wait)
         else:
             out["opened"].append(ask["name"])
             had(ask, "window")

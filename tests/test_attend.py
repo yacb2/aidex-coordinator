@@ -33,9 +33,11 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         for d in (".context/profiles", "win", "config"):
             (self.tmp / d).mkdir(parents=True)
+        self.now = 1000
         self.locked, self.shown = [], "ghostty"  # what each look at the lock says, then False; where the session shows after its attach
         env = {"CLAUDE_PROJECT_DIR": str(self.tmp), "CLAUDE_CONFIG_DIR": str(self.tmp / "config"), "PATH": "/usr/bin:/bin"}
         for p in (mock.patch.dict(os.environ, env), mock.patch.object(attend, "is_locked", lambda: self.locked.pop(0) if self.locked else False),
+                  mock.patch.object(attend, "clock", lambda: self.now, create=True),
                   mock.patch.object(attend.window, "look", lambda script, name: {"sessions": [{"name": name, "window": self.shown}]})):
             p.start()
             self.addCleanup(p.stop)
@@ -111,6 +113,23 @@ class Windows(Base):
         with mock.patch.object(attend, "LIMIT", 0.5):
             code, said, _ = self.call(ask(1, name="AC-1"), ask(2, name="AC-2"))
         self.assertEqual((code, said["opened"], list(said["failed"])), (0, [], ["AC-1"]))
+        self.command("exit 0")
+        self.now += attend.RETRY_MOST - 1
+        self.assertEqual(self.opened(ask(1, name="AC-1")), [])
+
+    def test_a_command_that_fails_slowly_ends_the_pass_and_waits_long(self):
+        self.command("exit 1")
+        for want in (["AC-1", "AC-2"], ["AC-1"]):
+            shutil.rmtree(self.tmp / "config/tmp", ignore_errors=True)
+            took = [attend.SLOW - 1, attend.SLOW][want == ["AC-1"]]
+            with self.subTest(took), mock.patch.object(attend, "clock", self.slow(took)):
+                self.assertEqual(self.call(ask(1, name="AC-1"), ask(2, name="AC-2"))[2], want)
+
+    @staticmethod
+    def slow(took):
+        """A clock that goes on by `took` seconds at each look."""
+        at = iter(range(0, 10**6, took))
+        return lambda: next(at)
 
     def test_the_oldest_ask_first_and_each_session_by_its_id(self):
         a, b = ask(20, name="AC-1", sid="x"), ask(10, name="AC-2", sid="y")
@@ -133,22 +152,55 @@ class Windows(Base):
         self.call(ask(where="window"), ask(name="AC-1"))
         self.assertEqual(self.opened(ask()), [])
 
-    def test_a_failure_is_tried_a_few_times_and_a_new_ask_starts_again(self):
-        self.command("echo no such session >&2; exit 1")
-        for n in range(attend.TRIES + 1):
-            code, said, calls = self.call(ask(0, dialog=5))
-            with self.subTest(n):
-                self.assertEqual((code, len(calls)), (0, int(n < attend.TRIES)))
-                self.assertEqual(said["failed"], {NAME: "no such session"} if n < attend.TRIES else {})
-        for n in range(2):
-            self.assertEqual(len(self.call(ask(0, dialog=6))[2]), 1)
+    def test_a_failure_never_counts_as_its_window_and_is_tried_ever_later(self):
+        self.command("echo the windows do not answer >&2; exit 1")
+        self.assertEqual(self.call(ask()), (0, {"opened": [], "failed": {NAME: "the windows do not answer"}, "locked": False}, [NAME]))
+        waited, tried = 0, []
+        for _ in range(240):  # two hours, a pass each 30 s
+            self.now += 30
+            waited += 30
+            if self.call(ask())[2]:
+                tried.append(waited)
+                waited = 0
+        self.assertEqual(tried[:5], [60, 120, 240, 480, 600])
+        self.assertEqual(set(tried[4:]), {600})
+        self.command("exit 0")
+        self.now += 600
+        self.assertEqual(self.opened(ask()), [NAME])
+        self.now += 600
+        self.assertEqual(self.opened(ask()), [])
 
-    def test_a_window_command_that_ends_well_and_shows_nothing_is_said_and_not_tried_again(self):
+    def test_a_new_ask_does_not_wait_for_the_failures_of_the_one_before(self):
+        self.command("exit 1")
+        self.call(ask(0, dialog=5))
+        self.assertEqual(self.call(ask(0, dialog=5))[2], [])
+        self.assertEqual(self.call(ask(0, dialog=6))[2], [NAME])
+
+    def test_a_screen_that_locks_during_failures_and_unlocks_gets_its_window(self):
+        self.command("exit 1")
+        self.call(ask())
+        self.now += 60
+        self.locked = [True]
+        self.assertEqual(self.call(ask())[1:], ({"opened": [], "failed": {}, "locked": True}, []))
+        self.command("exit 0")
+        self.assertEqual(self.opened(ask()), [NAME])
+
+    def test_a_window_command_that_ends_well_and_shows_nothing_is_said_and_tried_much_later(self):
         self.shown = "none"
         code, said, calls = self.call(ask())
         self.assertEqual((code, said["opened"], len(calls)), (0, [], 1))
         self.assertIn("no window shows the session", said["failed"][NAME])
+        self.now += attend.RETRY_MOST - 1
         self.assertEqual(self.call(ask())[2], [])
+        self.now, self.shown = self.now + 1, "ghostty"
+        self.assertEqual(self.opened(ask()), [NAME])
+
+    def test_one_that_shows_after_a_failure_is_served(self):
+        self.command("exit 1")
+        self.call(ask())
+        self.now += 600
+        self.assertEqual(self.opened(ask(where="window")), [])
+        self.assertEqual(self.opened(ask()), [])
 
     def test_one_that_fails_does_not_stop_the_next(self):
         self.command('[ "$1" != AC-1 ]')
