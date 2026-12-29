@@ -394,7 +394,7 @@ function isFinished(s: Listed, line: Line | undefined): boolean {
   return line === undefined || line.at <= done || line.group === 'IDLE' || (line.group === 'PARKED' && isParked(s))
 }
 
-const plain = (text: unknown) => said(typeof text === 'string' ? text.replace(/(?<![\w/])\*\*(\S(?:.*?\S)?)\*\*(?![\w/])/g, '$1').replace(/`([^`]+)`/g, '$1') : text)
+const plain = (text: unknown) => said(typeof text === 'string' ? text.slice(0, 1000).replace(/(?<![\w/])\*\*(\S(?:.*?\S)??)\*\*(?![\w/])/g, '$1').replace(/`([^`]+)`/g, '$1') : text)
 
 /** The newest of what the coordinator wrote, its last report and its last words. Words of the turn of one of the first two add nothing. */
 function progressOf(s: Listed, line: Line | undefined, isFresh: boolean, isNamed: boolean): Progress {

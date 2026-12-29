@@ -109,6 +109,7 @@ test('what the coordinator said after a DONE decides: idle or really parked, it 
 test('the marks of a text are left out', () => {
   expect(only(board(listed({ text: '**Done:** the `form` is up' }))).text).toBe('Done: the form is up')
   expect(only(board(listed({ text: 'see src/**/*.ts, 2**10' }))).text).toBe('see src/**/*.ts, 2**10')
+  expect(only(board(listed({ text: '**x** and **y**' }))).text).toBe('x and y')
 })
 
 test('one that waits on the owner, or is blocked, has its row above and none here', () => {
