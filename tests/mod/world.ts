@@ -156,6 +156,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     w.asked.push({ question, options })
     return { result: { questions, answers: { [question]: w.picks(options) } } } as never
   })
+  on('tool.run', { tool: 'Bash' }, () => ({ result: '' }) as never)
   on('classic.PermissionRequest', () => w.beneath as never)
   on('fs.list', async (_, e) => {
     const names = Object.keys(w.files).filter(p => p.startsWith(`${e.path}/`))

@@ -5,7 +5,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { answer, begin, look, placed, publicKeyOf, show as showKey, shownWords, trimmed } from './inbox/coordinator'
 import { draw } from './inbox/request'
-import { connect, waitForAnswer } from './inbox/worker'
+import { allowed, connect, endWaits, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Going, Kind, Progress, Section } from './pane/board'
 import { clean, linkLabel, webHref, wrapItems } from './pane/text'
@@ -555,6 +555,11 @@ export const register: Register = on => {
     return beneath ?? next(e)
   })
 
+  on('tool.run', ($, e, next) => {
+    allowed(e.tool, e.agentId ?? '', e as unknown as Record<string, unknown>)
+    return next(e)
+  })
+
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       turns++
@@ -591,6 +596,7 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (known?.kind === 'worker' && known.inbox) void apart($, endWaits($, e.agentId ?? ''))
     if (e.agentId === undefined) {
       if (promptFile !== null) void $.fs.remove(promptFile).catch(() => {}) // already gone, or it goes with the old ones
       promptFile = null

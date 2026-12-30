@@ -280,6 +280,27 @@ test('a text that is no option of the question answers nothing', async ($, on) =
   expect(await settled(await connected($, on), $, YES, question)).toEqual({})
 })
 
+const asksNow = (w: { files: Record<string, string> }) => Object.keys(w.files).filter(p => p.startsWith(`${F}/asks/`))
+
+test('a Yes in its own window ends the wait: the tool runs, and nothing is asked in the pane any more', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  void dialog($)
+  void dialog($, { tool_input: { command: 'ls' } })
+  void dialog($, question)
+  await pass(clock)
+  expect(asksNow(w)).toHaveLength(3)
+  await $.tool.run({ tool: 'Bash', command: 'git push', toolUseId: 't1' } as never)
+  await pass(clock)
+  expect(asksNow(w).map(p => JSON.parse(w.files[p]!).input.command)).toEqual(['ls', undefined])
+  // Nothing beneath the mod answers this one in a test; the mod has heard it by then.
+  await $.tool.run({ tool: 'AskUserQuestion', questions, answers: { 'Which?': 'A' }, toolUseId: 't2' } as never).catch(() => {})
+  await pass(clock)
+  expect(asksNow(w)).toHaveLength(1)
+  await endTurn($, clock)
+  await pass(clock)
+  expect(asksNow(w)).toEqual([])
+})
+
 test('a hook beneath that denies has the last word, and nothing is asked in the pane', async ($, on) => {
   const { w, clock } = await connected($, on)
   const before = w.writes.length

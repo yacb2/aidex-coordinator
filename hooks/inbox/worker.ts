@@ -13,6 +13,11 @@ let trusted = ''
 let isPairDue = false
 let isConnecting = false
 
+/** A dialog that is open here. The engine cuts the wait of one that was refused in this window, not of one that was allowed. */
+type Wait = { tool: string; agent: string; input: Record<string, unknown>; isOver: boolean }
+const waits = new Set<Wait>()
+let left: string[] = [] // files of a wait that was cut: nothing can be removed then
+
 type Asked = { session_id: string; cwd: string; tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }
 type Decision = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string }
 
@@ -33,8 +38,10 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
   const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', folder: e.cwd, key, tool: e.tool_name, input })
   const ask = `${folder}/asks/${id}.json`
   const answer = `${folder}/answers/${id}.json`
+  const wait: Wait = { tool: e.tool_name, agent: e.agent_id ?? '', input, isOver: false }
+  waits.add(wait)
   try {
-    for (let n = 0; !signal.aborted; n++) {
+    for (let n = 0; !signal.aborted && !wait.isOver; n++) {
       if (n % BEATS === 0) await $.fs.write(ask, raw)
       await $.process.run(['/bin/sleep', POLL_S], { timeoutMs: 5000 })
       if (key === '') continue
@@ -45,7 +52,7 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
         continue
       }
       if (typeof got?.answer !== 'string' || typeof got.mark !== 'string' || !(await isSigned(key, raw, got.answer, got.mark))) continue
-      if (signal.aborted) return null
+      if (signal.aborted || wait.isOver) return null
       return decided(e.tool_name, input, got.answer)
     }
     return null
@@ -53,9 +60,29 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
     if (signal.aborted) return null // answered in this window: the wait was cut
     throw error
   } finally {
-    await $.fs.remove(ask).catch(() => {})
-    await $.fs.remove(answer).catch(() => {})
+    waits.delete(wait)
+    if (signal.aborted) left.push(ask, answer)
+    else for (const file of [ask, answer]) await $.fs.remove(file).catch(() => {})
   }
+}
+
+/** This call runs, so its dialog is over, whoever allowed it. */
+export function allowed(tool: string, agent: string, e: Record<string, unknown>) {
+  for (const w of waits) {
+    const isIt = tool === 'AskUserQuestion' || Object.entries(w.input).every(([k, v]) => JSON.stringify(v) === JSON.stringify(e[k]))
+    if (w.tool === tool && w.agent === agent && isIt) {
+      w.isOver = true
+      return
+    }
+  }
+}
+
+/** The turn is over, and with it every dialog of it. */
+export async function endWaits($: EngineInterface, agent: string) {
+  for (const w of waits) if (w.agent === agent) w.isOver = true
+  const files = left
+  left = []
+  for (const file of files) await $.fs.remove(file).catch(() => {})
 }
 
 function decided(tool: string, input: Record<string, unknown>, answer: string): Decision | null {
