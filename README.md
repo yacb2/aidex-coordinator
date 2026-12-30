@@ -101,7 +101,7 @@ A worker may be opened in a folder that has no profile, such as another reposito
 What differs on one computer goes beside it in `coordinator.local.json`, which git should ignore. Each field there replaces the whole field of the
 shared file, a list or an object too; an empty value switches it off, except for `coordinator`, `worker_marker` and `claude_command`, which cannot
 be empty. Write its paths absolute or from `~`: a git worktree uses the file of its main checkout (a worktree of a
-bare repository, of a submodule or of one whose `.git` is elsewhere has none that can be told: there the plugin says so and does nothing,
+bare repository, of a submodule or of one whose `.git` is elsewhere, and a submodule inside a worktree, have none that can be told: there the plugin says so and does nothing,
 unless `AIDEX_COORDINATOR_PROJECT` names the project). `job.py status` says which fields it replaces.
 
 | Field | Default | What it is |
@@ -150,7 +150,7 @@ plugin's template of a first prompt (its steps, numbered from 2, are those that 
 A profile names commands that run with nobody asked, at the start of a session and in the watcher too: enable the plugin only in projects you
 trust, as with project hooks. A session in a git worktree, where someone else's branch may be checked out, uses the profile and the texts of the main
 checkout, never those of the worktree; a change of the profile counts once it is there. So look at a branch you do not trust in a worktree: checked
-out in the main checkout, or in a submodule, its profile is the one in use.
+out in the main checkout, or in a submodule of it, its profile is the one in use.
 
 ## Tests
 

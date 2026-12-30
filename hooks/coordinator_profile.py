@@ -78,7 +78,8 @@ def exists(path):
 
 def main_checkout(project):
     """The same folder in the main checkout when it is in a git worktree, which has no ignored files; else the folder itself.
-    ValueError for a worktree with no main checkout that can be told: of a bare repository, or of one whose .git is elsewhere."""
+    ValueError for a worktree with no main checkout that can be told: of a bare repository, or of one whose .git is elsewhere;
+    and for a submodule inside a worktree."""
     project = project.resolve()
     for top in (project, *project.parents):
         git = top / ".git"
@@ -88,9 +89,10 @@ def main_checkout(project):
             if m:
                 return pathlib.Path(os.path.normpath(top / m[1])) / project.relative_to(top)
             m = re.fullmatch(r"gitdir: (.+)\n?", text)
-            admin = top / m[1] if m else None
-            # git writes `commondir` for a worktree alone; when the repository is gone, the path is all that tells.
-            if admin and ((admin / "commondir").is_file() or admin.parent.name == "worktrees" and not admin.is_dir()):
+            admin = pathlib.Path(os.path.normpath(top / m[1])) if m else None
+            # git writes `commondir` for a worktree alone, and keeps a submodule of a worktree below that folder. When the repository is
+            # gone, the path is all that tells.
+            if admin and (any((a / "commondir").is_file() for a in (admin, *admin.parents)) or "worktrees" in admin.parts and not admin.is_dir()):
                 raise ValueError("a worktree of a repository with no main checkout")
             return project
         if git.is_dir():

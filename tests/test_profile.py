@@ -153,6 +153,24 @@ class Local(unittest.TestCase):
         (self.main / ".git").write_text(f"gitdir: {named}\n")
         self.assertEqual(self.load()["tiler_space"], "home")
 
+    def test_a_submodule_inside_a_worktree_has_no_profile(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        top, wt = self.tmp / "super", self.tmp / "wt"
+        self.git("init", "-q", str(top))
+        allow = ("-c", "protocol.file.allow=always")
+        self.git("-C", str(top), *allow, "submodule", "add", "-q", str(self.main), "sub")
+        self.git("-C", str(top), "commit", "-qm", "x")
+        self.git("-C", str(top), "worktree", "add", "-q", "--detach", str(wt))
+        self.git("-C", str(wt), *allow, "submodule", "update", "-q", "--init")
+        self.assertIn("/worktrees/wt/modules/sub", (wt / "sub/.git").read_text() + os.path.realpath(wt / "sub" / (wt / "sub/.git").read_text()[8:].strip()))
+        self.write(wt / "sub", SHARED, digest=["theirs"])
+        self.assertRaisesRegex(prof.ProfileError, "no main checkout", self.load, wt / "sub")
+        self.assertEqual(self.load(top / "sub")["tiler_space"], "home")
+        shutil.rmtree(top)
+        self.assertRaisesRegex(prof.ProfileError, "no main checkout", self.load, wt / "sub")
+
     def test_the_launch_command_names_its_files_whole(self):
         (self.main / "tools").mkdir()
         (self.main / "tools/claude.py").write_text("")
