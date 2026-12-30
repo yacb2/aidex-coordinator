@@ -151,6 +151,8 @@ unless `AIDEX_COORDINATOR_PROJECT` names the project). `job.py status` says whic
 | `todo_command` | `[]` | command that keeps the owner's to-dos, called with `add <JSON>`, `close <JSON>` or `check`; prints JSON, `{"error": "..."}` when it fails. Without it the pane has no to-do tools |
 
 `open.sh` is called as `open.sh --env K=V... [--settings <file>] <folder> <name> <prompt>`, the others with the name of the session.
+`<prompt>` is short: the name, and the path of a private file with the first prompt, because every program of the computer can read the arguments of
+another. The plugin in the new session puts the text in its place and removes the file; a session without the plugin is told to read it.
 
 In the fields that name a folder or a file, `~` is expanded and a relative path starts at the project folder. A `~` at the start
 of a word of a command is expanded too, and the command runs in the project folder.

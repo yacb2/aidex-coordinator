@@ -34,6 +34,8 @@ const GOING: Record<Going, { title: string; color: string }> = {
   finished: { title: 'Finished', color: 'success' }, idle: { title: 'Idle', color: 'inactive' }, parked: { title: 'Parked', color: 'inactive' },
 }
 const OWNER_ORIGINS = ['composer', 'bridge']
+// What open_worker.py puts on the command line in the place of the first prompt.
+const POINTER = /^([^\n]+)\nYour first prompt is in this file: (\/[^\n]+)\/([0-9a-f]{32}\.md)\n/
 const TOOL = 'mcp__aidex-coordinator__'
 
 const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-6' })
@@ -143,6 +145,22 @@ function identify($: EngineInterface): Promise<Who | null> {
       asking = null
     })
   return asking
+}
+
+/** The first prompt that a worker was opened with, from its file, which is read once; or null when the text is no such pointer. */
+async function takePrompt($: EngineInterface, text: string): Promise<string | null> {
+  const [, name, folder, file] = POINTER.exec(text) ?? []
+  if (file === undefined || (await identify($))?.prompts !== folder) return null
+  try {
+    const path = `${folder}/${file}`
+    const prompt = await $.fs.read(path)
+    if (prompt.split('\n')[0] !== name) return null
+    await $.fs.remove(path)
+    return prompt
+  } catch (error) {
+    $.ui.log(`aidex-coordinator: the first prompt was not read: ${why(error)}`)
+    return null
+  }
 }
 
 /** Whether the prompt box of this worker is empty, never what is in it: its window does not go while a text waits there. */
@@ -449,6 +467,8 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     void identify($)
+    const first = isFirstTurn && OWNER_ORIGINS.includes(e.origin.kind) ? await takePrompt($, e.text) : null
+    if (first !== null) e = { ...e, text: first }
     if (e.origin.kind === 'composer') void apart($, noteDraft($, () => NOTHING))
     const isOwner = OWNER_ORIGINS.includes(e.origin.kind) && !e.text.startsWith(PARK_WAKE) && e.command === undefined
     if (e.turnId === undefined) {

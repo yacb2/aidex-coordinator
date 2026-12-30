@@ -391,3 +391,44 @@ test('a prompt that starts the next turn is reported by that turn alone', async 
 
   expect(w.sends.filter(s => s.text.includes('OWNER-TURN')).map(s => s.text)).toEqual(['[shop#40] OWNER-TURN: did it'])
 })
+
+const FILE = `/config/prompts/${'a1'.repeat(16)}.md`
+const pointer = (file = FILE, name = 'shop#40') => `${name}\nYour first prompt is in this file: ${file}\nThe plugin puts its text here by itself.`
+
+test('the first prompt of a worker comes from its file, which is read once', async ($, on) => {
+  const { w, clock } = world(on, 'worker')
+  w.who = { ...(w.who as object), prompts: '/config/prompts' }
+  w.files = { [FILE]: OPENING }
+  await start($, clock)
+  const sent = (text: string, kind: Origin = 'composer') => $.prompt.submit({ text, origin: { kind }, wait: false }).then(r => r.text)
+
+  expect(await sent(pointer())).toBe(OPENING)
+  expect(w.files).toEqual({})
+  expect(await sent(pointer())).toBe(pointer())
+  await $.turn.start({ text: OPENING, turnId: 't1' })
+  await $.turn.complete({ answer: 'Read.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  await clock.settle()
+  expect(w.sends).toEqual([])
+
+  w.files = { [FILE]: OPENING }
+  expect(await sent(pointer())).toBe(pointer())
+})
+
+for (const [sort, text, origin] of [
+  ['of another folder', pointer(FILE.replace('config', 'home')), 'composer'],
+  ['with a way out of the folder', pointer('/config/prompts/../secret.md'), 'composer'],
+  ['with the prompt of another worker', pointer(FILE, 'shop#41'), 'composer'],
+  ['that another session sent', pointer(), 'peer'],
+  ['quoted in a text', `see this:\n${pointer()}`, 'composer'],
+] as [string, string, Origin][]) {
+  test(`a pointer ${sort} is a text like any other`, async ($, on) => {
+    const { w, clock } = world(on, 'worker')
+    w.who = { ...(w.who as object), prompts: '/config/prompts' }
+    const files = { [FILE]: OPENING, [FILE.replace('config', 'home')]: OPENING, '/config/prompts/../secret.md': OPENING }
+    w.files = { ...files }
+    await start($, clock)
+
+    expect((await $.prompt.submit({ text, origin: { kind: origin }, wait: false })).text).toBe(text)
+    expect(w.files).toEqual(files)
+  })
+}

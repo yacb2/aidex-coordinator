@@ -9,6 +9,7 @@ The profile's related_command is asked whenever there is a reference, and refuse
 sessions that name the same work. The settings file comes from the name, the --work references or the folder, by launch_settings. With no
 window_commands in the profile it prints the command for the owner to type.
 Without --folder it opens in the project's folder: from a git worktree, in its main checkout.
+The window command gets the name and the path of a private file with the prompt, never its text.
 It says `opened` once the session is up, not when the window is.
 """
 import argparse
@@ -19,6 +20,7 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -36,6 +38,8 @@ NUMBERED = re.compile(r"^(?:#{1,6}\s+)?\d+[.)]\s", re.M)
 LABEL = re.compile(r"\*\*[^*\n]*:\*\*|\*\*[^*\n]+\*\*:")
 REFERENCE = re.compile(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+", re.A)
 LOOKS, PAUSE = 11, 3  # looks for the new session, and seconds between two: under load Claude Code takes a while to register
+PROMPTS, POINTER = "tmp/coordinator-prompts", "Your first prompt is in this file: "  # hooks/register.tsx has both
+KEPT = 86400  # seconds
 CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
 SLEEP = time.sleep
@@ -219,6 +223,24 @@ def by_hand(argv, prompt_file, dry):
     return f'cd {shlex.quote(folder)} && env {shlex.join([*env, "claude", "--name", name, *settings])} "$(cat {shlex.quote(str(ready))})"'
 
 
+def in_file(name, text):
+    """(the file that holds the first prompt, what goes on the command line in its place). Arguments are open to every program of this computer
+    for as long as the session lives. The plugin in the new session puts the text in its place (hooks/register.tsx) and removes the file."""
+    folder = prof.config() / PROMPTS
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o700)
+        for old in folder.glob("*.md"):  # of a window that never came up
+            if time.time() - old.stat().st_mtime > KEPT:
+                old.unlink()
+        file = folder / f"{uuid.uuid4().hex}.md"
+        with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(text)
+    except OSError as e:
+        raise Refused(f"the first prompt cannot be written to a file: {e}")
+    return file, f"{name}\n{POINTER}{file}\nThe plugin puts its text here by itself. If you read this line, it did not: read the whole file, delete it, and do what it says."
+
+
 def waiting(sessions, own):
     """What the owner still has to read or answer, by session."""
     for s in sessions:
@@ -272,6 +294,9 @@ def main(argv):
     try:
         p, command, sessions = plan(args)
         typed = "" if p["window_commands"] else by_hand(command, args.prompt_file, args.dry_run)
+        file = None
+        if not typed and not args.dry_run:
+            file, command[-1] = in_file(args.name, command[-1])
     except (Refused, prof.ProfileError) as e:
         print(f"refused, nothing opened: {e}", file=sys.stderr)
         return 1
@@ -283,6 +308,8 @@ def main(argv):
         print(f"to type in a terminal, this project opens no windows:\n{typed}")
     else:
         code = window.main(["open", *command])
+        if code:
+            file.unlink(missing_ok=True)
         why = f"the window command failed with {code}" if code else up(args.name)
         if why and not code:
             code, why = 1, f"not confirmed: {why}. Look at the window and at the sweep; do not open it again before, it could be two"

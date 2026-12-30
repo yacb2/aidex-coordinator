@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -41,7 +42,7 @@ class Base(unittest.TestCase):
         (self.tmp / "win/open.sh").write_text(f'for a in "$@"; do printf "%s\\0" "$a"; done > "{self.tmp}/opened"\n')
         self.sessions, self.unreadable = [], []
         self.starts, self.slept = 0, []  # looks after the window command until the session is up; None: it never is
-        for p in (mock.patch.object(ow, "SLEEP", self.slept.append, create=True), mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.tmp)}), mock.patch.object(ow.window, "look", self.look)):
+        for p in (mock.patch.object(ow, "SLEEP", self.slept.append, create=True), mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.tmp), "CLAUDE_CONFIG_DIR": str(self.tmp / "config")}), mock.patch.object(ow.window, "look", self.look)):
             p.start()
             self.addCleanup(p.stop)
         self.profile()
@@ -59,14 +60,19 @@ class Base(unittest.TestCase):
         (self.tmp / ".context/profiles/coordinator.json").write_text(json.dumps({"window_commands": "win", "coordinator": "hub", **value}))
 
     def open(self, *args, name=NAME, text=None):
-        """(exit code, arguments that the window command got or None, what was printed)."""
+        """(exit code, arguments that the window command got or None, what was printed). The last argument is given as the prompt that its file has."""
         (self.tmp / "opened").unlink(missing_ok=True)
         (self.tmp / "p.md").write_text(prompt(name) if text is None else text)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = ow.main([name, "--prompt-file", str(self.tmp / "p.md"), *args])
         opened = self.tmp / "opened"
-        return code, opened.read_text().split("\0")[:-1] if opened.exists() else None, out.getvalue()
+        argv = opened.read_text().split("\0")[:-1] if opened.exists() else None
+        if argv:
+            self.pointer = argv[-1]
+            file = pathlib.Path(self.pointer.split("\n")[1].removeprefix(ow.POINTER))
+            argv[-1] = file.read_text() if file.exists() else None
+        return code, argv, out.getvalue()
 
     def refused(self, word, *args, **kw):
         code, opened, out = self.open(*args, **kw)
@@ -79,6 +85,30 @@ class Prompt(Base):
         code, argv, out = self.open()
         self.assertEqual((code, argv), (0, ["--env", "AIDEX_COORDINATOR_WORKER=hub", str(self.tmp), NAME, prompt().strip()]))
         self.assertEqual(out, f"opened: {NAME}\n")
+
+    def test_the_prompt_is_on_no_command_line(self):
+        text = prompt(s3="3. **Why:** " + "a secret " * 600)
+        self.assertGreater(len(text), 5000)
+        code, argv, _ = self.open(text=text)
+        self.assertEqual((code, argv[-1]), (0, text.strip()))
+        self.assertNotIn("secret", self.pointer)
+        self.assertLess(len(self.pointer.encode()), 600)
+        self.assertRegex(self.pointer, rf"\A{NAME}\nYour first prompt is in this file: {self.tmp}/config/tmp/coordinator-prompts/[0-9a-f]{{32}}\.md\n")
+        folder = self.tmp / "config/tmp/coordinator-prompts"
+        self.assertEqual([oct(f.stat().st_mode & 0o777) for f in (folder, *folder.iterdir())], ["0o700", "0o600"])
+
+    def test_a_file_that_nobody_will_read_goes(self):
+        folder = self.tmp / "config/tmp/coordinator-prompts"
+        self.open("--dry-run")
+        self.assertFalse(folder.exists())
+        (self.tmp / "win/open.sh").write_text("exit 3\n")
+        self.assertEqual(self.open()[0], 3)
+        self.assertEqual(list(folder.iterdir()), [])
+        for name, age in (("old.md", ow.KEPT + 60), ("new.md", 60)):
+            (folder / name).write_text("x")
+            os.utime(folder / name, (time.time() - age,) * 2)
+        self.open()
+        self.assertEqual([f.name for f in folder.iterdir()], ["new.md"])
 
     def test_accepted_shapes(self):
         for label, text in [

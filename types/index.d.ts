@@ -16,6 +16,8 @@ export type Who = {
   rows?: boolean
   /** The folder where a worker says whether its prompt box is empty. */
   drafts?: string
+  /** The folder with the first prompt of each worker that was opened and did not take it yet. */
+  prompts?: string
   tags: string
 }
 
