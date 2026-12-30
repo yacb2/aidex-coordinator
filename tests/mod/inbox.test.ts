@@ -198,7 +198,8 @@ test('while an answer is written no other press counts', async ($, on) => {
   const second = s.ui.press({ key: `inbox:${B}:${YES}` })
   let isDone = false
   void Promise.all([first, second]).then(() => (isDone = true))
-  await until(clock, () => isDone)
+  for (let i = 0; i < 100 && !isDone; i++) await pass(clock, 500)
+  expect(isDone).toBe(true)
   expect([signed(w, ID), signed(w, B)]).toEqual([true, false])
   expect((await screen($)).text).toContain(`You answered: ${YES}`)
 })
