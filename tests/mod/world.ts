@@ -46,6 +46,7 @@ export type World = {
   /** What the prompt box says when it is read, and every file written. */
   box: string
   writes: { path: string; text: string }[]
+  writesFail: boolean
 }
 
 /** As panel.py gives a session: a question to the owner is also in `questions`, with its event. */
@@ -73,7 +74,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
     todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
-    box: '', writes: [], runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
+    box: '', writes: [], writesFail: false, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
   const clock = mock.clock(on, { now: NOW })
@@ -121,6 +122,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
   })
   on('prompt.read', () => ({ value: { text: w.box, cursor: 0 } }))
   on('fs.write', (_, e) => {
+    if (w.writesFail) throw new Error('no folder')
     w.writes.push({ path: e.path, text: e.text as string })
     return { value: undefined }
   })

@@ -1,3 +1,6 @@
+/** What a worker knows of its prompt box: a text is written there, and one was put aside (ctrl+s) and is still out of it. */
+export type Draft = { isWritten: boolean; isAside: boolean }
+
 export type Who = {
   kind: 'coordinator' | 'worker' | 'named' | 'none'
   name: string
@@ -101,6 +104,6 @@ export type Kept = Pick<Board, 'held' | 'marks' | 'lines' | 'known'>
 
 declare module 'claude-code' {
   interface PluginState {
-    'aidex-coordinator': { board: Shaped<Board>; kept: Shaped<Kept | null>; unreached: Shaped<string[]> }
+    'aidex-coordinator': { board: Shaped<Board>; kept: Shaped<Kept | null>; unreached: Shaped<string[]>; draft: Shaped<Draft> }
   }
 }

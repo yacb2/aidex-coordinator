@@ -28,7 +28,25 @@ test('a worker says each minute whether its prompt box is empty, and never what 
   await clock.advance(60_000)
   expect(said()).toEqual(['/config/drafts/me text'])
 
-  await box($).change({ text: '', cursor: 0, origin: { kind: 'clear' } })
+  // Sent: the box is emptied before the engine says that it was sent, or after.
+  const clear = () => box($).change({ text: '', cursor: 0, origin: { kind: 'clear' } })
+  const send = () => $.prompt.submit({ text: 'recalled', origin: { kind: 'composer' }, wait: false })
+  for (const steps of [[clear, send], [send, clear]]) {
+    await edit($, '', 0, 0, 'recalled')
+    for (const step of steps) await step()
+    await clock.advance(60_000)
+    expect(said()).toEqual(['/config/drafts/me empty'])
+  }
+
+  // Put aside: out of the box, and not sent. It comes back by the engine's hand.
+  await edit($, '', 0, 0, 'later')
+  await clear()
+  await edit($, '', 0, 0, 'x')
+  await edit($, 'x', 0, 1, '')
+  await clock.advance(60_000)
+  expect(said()).toEqual(['/config/drafts/me text'])
+  await box($).change({ text: 'later', cursor: 0, origin: { kind: 'engine' } })
+  await edit($, 'later', 0, 5, '')
   await clock.advance(60_000)
   expect(said()).toEqual(['/config/drafts/me empty'])
 
@@ -36,6 +54,19 @@ test('a worker says each minute whether its prompt box is empty, and never what 
   w.box = 'old'
   await clock.advance(60_000)
   expect(said()).toEqual(['/config/drafts/me text'])
+})
+
+test('a text written before a reload of the plugin counts, and a folder that cannot be written is said once', async ($, on) => {
+  const { w, clock } = world(on, 'worker')
+  w.who = { ...(w.who as object), drafts: '/config/drafts' }
+  on('state.get', { plugin: 'aidex-coordinator', key: 'draft' } as const, () =>
+    ({ value: { value: { shape: 'draft-1', value: { isWritten: true, isAside: false } }, version: 1 } }) as never)
+  await start($, clock)
+  expect(w.writes.map(f => f.text)).toEqual(['text'])
+
+  w.writesFail = true
+  await clock.advance(180_000)
+  expect(w.logs.filter(l => l.includes('will stay'))).toHaveLength(1)
 })
 
 test('nobody but a worker says it', async ($, on) => {
