@@ -476,7 +476,10 @@ export const register: Register = on => {
     if (e.turnId === undefined) {
       nextIsOwner = isOwner
       const result = await next(e)
-      if (result.drop !== undefined) nextIsOwner = false
+      if (result.drop !== undefined) {
+        nextIsOwner = false
+        promptFile = null // the file stays: nobody read it
+      }
       return result
     }
     const result = await next(e)

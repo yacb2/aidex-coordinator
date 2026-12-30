@@ -402,7 +402,14 @@ test('the first prompt of a worker comes from its file, which goes when that tur
   await start($, clock)
   const sent = (text: string, kind: Origin = 'composer') => $.prompt.submit({ text, origin: { kind }, wait: false }).then(r => r.text)
 
-  // It may be dropped by somebody else: then it is still there for the next try.
+  // Dropped by somebody else: it is still there after the turn of another prompt, and for the next try.
+  w.dropsOwner = true
+  await sent(pointer())
+  w.dropsOwner = false
+  await $.turn.complete({ answer: 'Other.', durationMs: 1, isAborted: false, turnId: 't0', reason: 'answer' })
+  await clock.settle()
+  expect(w.files).toEqual({ [FILE]: OPENING })
+
   expect(await sent(pointer())).toBe(OPENING)
   expect(w.files).toEqual({ [FILE]: OPENING })
   await $.turn.start({ text: OPENING, turnId: 't1' })

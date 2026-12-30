@@ -43,6 +43,7 @@ export type World = {
   notices: unknown
   prompts: string[]
   dropsPrompts: boolean
+  dropsOwner: boolean
   /** What the prompt box says when it is read, and every file written. */
   box: string
   writes: { path: string; text: string }[]
@@ -74,7 +75,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     },
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
-    todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
+    todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, dropsOwner: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
     box: '', writes: [], writesFail: false, files: {}, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
@@ -148,7 +149,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
   })
   on('prompt.submit', (_, e) => {
     if (e.origin.kind === 'plugin') w.prompts.push(e.text)
-    return e.text === 'dropped' || (w.dropsPrompts && e.origin.kind === 'plugin') ? { drop: 'blocked' } : { text: e.text }
+    return e.text === 'dropped' || (w.dropsOwner && e.origin.kind === 'composer') || (w.dropsPrompts && e.origin.kind === 'plugin') ? { drop: 'blocked' } : { text: e.text }
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
