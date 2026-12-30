@@ -315,6 +315,21 @@ class Waking(Base):
         self.once()
         self.assertEqual((self.launches, self.read()["parkedAt"]), ([], "2026-12-24T11:59:00.000Z"))
 
+    def test_one_that_handed_off_after_its_park_is_not_woken(self):
+        for stamp, wakes in ((LATER, 0), (SINCE, 1)):
+            with self.subTest(stamp):
+                self.launches.clear()
+                self.record(until=[DUE])
+                self.message("x")
+                said = [{"type": "tool_use", "name": "SendMessage", "input": {"message": "[AC-12 form] HANDOFF: -> AC-12 form (2)"}}]
+                (self.config / "projects/acme/s1.jsonl").write_text(json.dumps(
+                    {"type": "assistant", "timestamp": stamp, "message": {"content": said}}) + "\n")
+                self.once()
+                self.assertEqual(len(self.launches), wakes)
+                if not wakes:
+                    self.assertEqual((self.read(), self.claim(), self.messages()), (None, None, ["1.txt"]))
+                    self.assertIn("dropped the record of AC-12 form: it handed off after it parked; 1 message(s) kept", self.log())
+
     def test_a_message_left_while_the_targets_were_read_goes_in_the_prompt(self):
         self.record(until=[DUE])
         self.after_the_reads(lambda: self.message("late one"))

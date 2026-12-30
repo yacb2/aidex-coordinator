@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -301,6 +302,27 @@ class Leaving(Base):
             self.session(self.child.pid, *records, status="idle")
             self.assertEqual(self.leave(), (False, False, "AC-12 form: not parked, it asked the owner something after it parked"))
 
+    def test_a_handoff_after_it_parked_drops_the_park(self):
+        for clock, status, kept in (("12:05", "busy", False), ("12:05", "idle", False), ("12:00", "busy", False), ("11:59", "busy", True)):
+            with self.subTest(clock=clock, status=status):
+                self.setUp()
+                self.session(self.child.pid, report("HANDOFF", clock), report("UPDATE", clock), status=status)
+                looks = []
+
+                def processes(run):  # the handoff ends the process, not this helper
+                    looks.append(1)
+                    return self.processes(run) if len(looks) < 3 or status == "idle" else (True, {})
+                with mock.patch.object(park.turns, "processes", processes):
+                    ended, recorded, line = self.leave()
+                self.assertEqual((ended, recorded), (False, kept))
+                self.assertEqual(line, "AC-12 form: parked, its process ended" if kept else
+                                 "AC-12 form: not parked, it handed off after it parked")
+
+    def test_a_handoff_under_the_name_the_project_gives_it(self):
+        self.profile(event_names={"HANDOFF": "PASSED-ON"})
+        self.session(self.child.pid, report("PASSED-ON", "12:05"), status="idle")
+        self.assertEqual(self.leave(), (False, False, "AC-12 form: not parked, it handed off after it parked"))
+
     def test_a_newer_park_is_left_to_its_own_helper(self):
         for status, records in (("busy", []), ("idle", [owner("2026-12-24T12:00:30Z")])):
             newer = {"name": "AC-12 form", "parkedAt": "2026-12-24T12:10:00.000Z"}
@@ -423,7 +445,8 @@ class Leaving(Base):
 class Parked(Base):
     def setUp(self):
         super().setUp()
-        park.write(park.folder() / "p1.json", json.dumps({"name": "AC-12 form", "sessionId": "p1", "targets": [["ticket", "AC-12"]]}))
+        park.write(park.folder() / "p1.json", json.dumps({"name": "AC-12 form", "sessionId": "p1", "cwd": str(self.project), "flags": [],
+                                                                   "env": {"CLAUDE_CONFIG_DIR": str(self.config)}, "targets": [["ticket", "AC-12"]]}))
         os.environ["CLAUDE_PROJECT_DIR"] = str(self.project)
         nobody = mock.patch.object(park.turns, "processes", lambda run: (True, {}))
         nobody.start()
@@ -448,6 +471,41 @@ class Parked(Base):
         self.assertEqual(self.call("tell", "AC-12 form", " \n")[0], 2)
         self.assertEqual(self.call("tell", "nobody", "x")[0], 1)
 
+    def test_a_park_that_is_ended_by_name(self):
+        code, out = self.call("end", "AC-12")
+        self.assertEqual((code, self.record("p1") is not None), (1, True))
+        self.call("tell", "AC-12 form", "x")
+        code, out = self.call("end", "AC-12 form")
+        self.assertEqual((code, self.record("p1")), (0, None))
+        self.assertIn(f"cd {self.project} && env CLAUDE_CONFIG_DIR={self.config} claude --resume p1", out)
+        self.assertIn("1 message left unread", out)
+        self.assertEqual(self.call("end", "AC-12 form")[0], 1)
+        self.assertEqual(self.call("end")[0], 2)
+
+    def test_a_damaged_record_is_ended_too(self):
+        for gone in ("cwd", "flags", "env", "sessionId"):
+            whole = {"name": "AC-12 form", "sessionId": "p1", "cwd": "/x", "flags": [], "env": {}, "targets": []}
+            park.write(park.folder() / "p1.json", json.dumps({k: v for k, v in whole.items() if k != gone}))
+            with self.subTest(gone):
+                code, out = self.call("end", "AC-12 form")
+                self.assertEqual((code, self.record("p1")), (0, None))
+                self.assertIn("no longer parked", out)
+
+    def test_a_park_is_ended_only_between_two_passes_of_the_watcher(self):
+        f = park.folder() / "p1.json"
+        with open(park.folder() / "watch.flock", "a") as lock:  # a pass is at work, and it claims the record
+            park.fcntl.flock(lock, park.fcntl.LOCK_EX)
+            got = []
+            ending = threading.Thread(target=lambda: got.append(self.call("end", "AC-12 form")))
+            ending.start()
+            ending.join(0.3)
+            self.assertEqual((got, f.exists()), ([], True))
+            f.rename(f.with_suffix(".waking"))
+        ending.join(10)
+        self.assertEqual(got[0][0], 1)
+        self.assertIn("is being woken", got[0][1])
+        self.assertTrue(f.with_suffix(".waking").exists())
+
     def test_with_a_bridge_the_message_goes_through_it(self):
         self.profile(bridge_client="/x/deliver")
         code, out = self.call("tell", "AC-12 form", "x")
@@ -460,7 +518,7 @@ class Parked(Base):
         f = self.config / "sessions/30.json"
         f.write_text(f.read_text().replace('"s1"', '"p1"'))
         with mock.patch.object(park.turns, "processes", lambda run: (True, {30: (1, START, "claude", "claude")})):
-            for args in (("tell", "AC-12 form", "x"), ("related", "AC-12 form", "pr", "acme/shop#4")):
+            for args in (("tell", "AC-12 form", "x"), ("related", "AC-12 form", "pr", "acme/shop#4"), ("end", "AC-12 form")):
                 code, out = self.call(*args)
                 self.assertEqual(code, 1)
                 self.assertIn("SendMessage", out)
@@ -470,7 +528,7 @@ class Parked(Base):
 
     def test_one_that_is_waking_is_not_said_to_be_gone(self):
         (park.folder() / "p1.json").rename(park.folder() / "p1.waking")
-        for args in (("tell", "AC-12 form", "x"), ("related", "AC-12 form", "pr", "acme/shop#4")):
+        for args in (("tell", "AC-12 form", "x"), ("related", "AC-12 form", "pr", "acme/shop#4"), ("end", "AC-12 form")):
             code, out = self.call(*args)
             self.assertEqual(code, 1)
             self.assertIn("is being woken", out)

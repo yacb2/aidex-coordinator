@@ -21,7 +21,6 @@ import json
 import os
 import pathlib
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -148,10 +147,14 @@ def live(r, procs):
     return None, unsure
 
 
+def transcripts(r):
+    return (account(r) / "projects").glob(f"*/{r['sessionId']}.jsonl")
+
+
 def answered(r, at):
     """Whether its transcript has an answer of after that moment. Nothing else proves that a woken session did its work: the prompt
     and the notes of a start are written too, and a session may die right after them."""
-    for path in (account(r) / "projects").glob(f"*/{r['sessionId']}.jsonl"):
+    for path in transcripts(r):
         try:
             with open(path, "rb") as f:
                 f.seek(max(0, os.path.getsize(path) - sweep.TAILS[-1]))
@@ -174,7 +177,7 @@ def answered(r, at):
 def written(r):
     """When its transcript was last written, or 0."""
     found = [0]
-    for path in (account(r) / "projects").glob(f"*/{r['sessionId']}.jsonl"):
+    for path in transcripts(r):
         with contextlib.suppress(OSError):
             found.append(path.stat().st_mtime)
     return max(found)
@@ -478,7 +481,7 @@ class Watcher:
         (self.folder / f"{r['sessionId']}.seen").unlink(missing_ok=True)
         left = self.left(r["sessionId"])
         kept = f"; {left} message(s) kept for its next park" if left else ""
-        self.log(f"dropped the record of {r['name']}: resumed by hand, {why}{kept}")
+        self.log(f"dropped the record of {r['name']}: {why}{kept}")
 
     def recover(self, procs):
         """The claims of the sessions that were launched and have not yet answered."""
@@ -529,7 +532,7 @@ class Watcher:
         if s:
             started = s.get("startedAt")
             if isinstance(started, (int, float)) and started > sweep.as_ms(r["parkedAt"]):
-                self.drop(path, r, "it started after the park")
+                self.drop(path, r, "resumed by hand, it started after the park")
             else:
                 self.free(path, r["parkedAt"])
             return None
@@ -541,7 +544,7 @@ class Watcher:
             if raw and raw.get("parkedAt") == r["parkedAt"]:
                 park.write(path, json.dumps({**raw, "exitedAt": park.stamp(clock())}, indent=1))
         elif written(r) > sweep.as_ms(r["exitedAt"]) / 1000 + 2:
-            self.drop(path, r, "its transcript is newer than its end")
+            self.drop(path, r, "resumed by hand, its transcript is newer than its end")
             return None
         try:
             return r, prof.load(prof.shared(r.get("project") or r["cwd"]))
@@ -557,14 +560,15 @@ class Watcher:
             return False
         if not ok:
             return self.held(path, r, "ps failed, so nobody knows whether it runs")
+        if any(park.handed_off(f, p, sweep.as_ms(r["parkedAt"])) for f in transcripts(r)):
+            self.drop(path, r, park.HANDED)
+            return False
         env = environment(r)
         argv = [*p["claude_command"], "--resume", r["sessionId"], *r["flags"]]
         binary = find_abduco()
         if not binary:
-            own = [f"{k}={v}" for k, v in r["env"].items() if k == "CLAUDE_CONFIG_DIR"]
             more = ", ".join(k for k in r["env"] if k not in ("CLAUDE_CONFIG_DIR", "PATH"))  # names only: a value may be a secret
-            by_hand = f"cd {shlex.quote(r['cwd'])} && {shlex.join([*(['env', *own] if own else []), *argv])}"
-            raise Cannot(f"abduco is not installed; resume it by hand: {by_hand}" + (f" (it had {more} too)" if more else ""))
+            raise Cannot(f"abduco is not installed; resume it by hand: {park.by_hand(r, p['claude_command'])}" + (f" (it had {more} too)" if more else ""))
         if not os.path.isdir(r["cwd"]):
             raise Cannot(f"its folder is not there: {r['cwd']}")
         if not shutil.which(argv[0], path=env.get("PATH")):
@@ -666,7 +670,7 @@ class Watcher:
                      "bridge": None, "unread": [], "errors": []}
             messages(self.folder, r, asked)
             if not self.wake_one(paths[0], r, p, asked):
-                raise Cannot((sweep.record(paths[0]) or {}).get("error") or f"{name!r} was not woken")
+                raise Cannot((sweep.record(paths[0]) or {}).get("error") or f"{name!r} was not woken: see watch.log")
 
 
 def folder_of_profile():

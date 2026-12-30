@@ -64,12 +64,12 @@ def assistant_text(rec):
     return " ".join(" ".join(parts).split())
 
 
-def report_of(rec, general):
+def report_of(rec, general, events=STATES):
     for b in reversed(rec["message"]["content"]):
         if b.get("type") == "tool_use" and b.get("name") == "SendMessage":
             m = REPORT.match(b["input"].get("message") or "")
             event = general.get(m[1], m[1]) if m else ""
-            if event in STATES:
+            if event in events:
                 return {"event": event, "body": m[2].strip(), "at": as_ms(rec.get("timestamp"))}
     return None
 

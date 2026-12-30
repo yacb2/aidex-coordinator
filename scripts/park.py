@@ -5,16 +5,20 @@
   park.py [--answered] message                      only a message wakes it (one always does, whatever else is named)
   park.py related <session> {pr <...> | ticket <...>}    one more target for a parked session
   park.py tell <session> <text>                     a message for a parked session, where the project has no bridge
+  park.py end <session>                             that session is no longer parked: nothing wakes it
 
 Exit: 0 done, 1 cannot, 2 wrong call, 4 something of the owner's is open here: nothing was recorded.
 Records are <session id>.json and messages <session id>.messages/*.txt, in parked_folder of the profile or <config>/tmp/coordinator-parked.
 watch.py reads both, wakes the session and removes them.
 """
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import pathlib
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -31,6 +35,7 @@ TARGET = {"pr": re.compile(r"[\w.-]+/[\w.-]+#[0-9]+", re.A), "ticket": re.compil
 SINCE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z", re.A)
 UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d", re.A)
 POLL, LIMIT = 2, 20 * 60  # seconds: how often the end of the turn is looked for, and for how long
+HANDED = "it handed off after it parked"
 UNWATCHED = 10 * 60  # seconds without a pass of the watcher after which there is none
 
 
@@ -138,6 +143,26 @@ def said(s, p):
     return sweep.transcript(path, {own: event for event, own in p["event_names"].items()})
 
 
+def handed_off(path, p, since):
+    """Whether the session of that transcript reported HANDOFF from that time on: a successor goes on in its place."""
+    general = {own: event for event, own in p["event_names"].items()}
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - sweep.TAILS[1]))
+            lines = f.read().split(b"\n")
+    except OSError:
+        return False
+    for line in lines:
+        if b'"assistant"' in line:
+            try:
+                report = sweep.report_of(json.loads(line), general, ("HANDOFF",))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if report and (report["at"] or 0) >= since:
+                return True
+    return False
+
+
 def question(t):
     """The NEEDS-OWNER that the owner has not answered, or None."""
     asked = next((r for r in (t["report"], t["before"]) if r and r["event"] == "NEEDS-OWNER"), None)
@@ -228,6 +253,11 @@ def keep_result(f, s, parked_at):
         log(f"{s['name']}: its last text was not kept: {type(e).__name__}: {e}")
 
 
+def unread(f):
+    left = len(list(f.with_suffix(".messages").glob("*.txt")))
+    return f"; {left} message{'s' * (left > 1)} left unread in {f.with_suffix('.messages')}" if left else ""
+
+
 def leave(pid, parked_at):
     """Ends the session of that pid once its turn is over. A session that does not end, or where something of the owner's came up
     meanwhile, is not parked: its record goes away. A record of a later park belongs to the helper of that one."""
@@ -252,6 +282,9 @@ def leave(pid, parked_at):
             why = "its turn did not end"
             continue
         if not now:
+            if handed_off(transcript_of(s), p, sweep.as_ms(parked_at)):
+                why = HANDED
+                break
             log(f"{s['name']}: parked, its process ended")
             return
         if now["sessionId"] != s["sessionId"]:
@@ -272,6 +305,9 @@ def leave(pid, parked_at):
         if asked and asked["at"] >= since:
             why = "it asked the owner something after it parked"
             break
+        if handed_off(transcript_of(now), p, since):
+            why = HANDED
+            break
         keep_result(f, now, parked_at)
         # In a terminal that the profile leaves out no window command touches anything: only the process ends.
         if p["window_commands"] and not sweep.left_out({"terminals": sweep.window_of(pid, procs)[2]}, p):
@@ -285,9 +321,7 @@ def leave(pid, parked_at):
             time.sleep(POLL * 2)
     if f and mine():
         f.unlink(missing_ok=True)
-        left = len(list(f.with_suffix(".messages").glob("*.txt")))
-        why += f"; {left} message{'s' * (left > 1)} left unread in {f.with_suffix('.messages')}" if left else ""
-        log(f"{s['name']}: not parked, {why}")
+        log(f"{s['name']}: not parked, {why}{unread(f)}")
     elif not f:
         log(f"pid {pid}: {why}, its record of {parked_at} stays")
 
@@ -344,6 +378,39 @@ def tell(name, text):
     print(f"left for {name}: it wakes with it when the watcher passes")
 
 
+def by_hand(r, command):
+    """The line that resumes the session of a record in a terminal."""
+    own = [f"{k}={v}" for k, v in r["env"].items() if k == "CLAUDE_CONFIG_DIR"]
+    return f"cd {shlex.quote(r['cwd'])} && {shlex.join([*(['env', *own] if own else []), *command, '--resume', r['sessionId'], *r['flags']])}"
+
+
+@contextlib.contextmanager
+def between_passes():
+    """While no pass of the watcher is at work: one would write a record back that it is about to wake."""
+    try:
+        f = open(folder() / "watch.flock", "a" if (folder() / "watch.flock").exists() else "r")
+    except FileNotFoundError:  # no watcher ever worked here, and the file would say that one did
+        yield
+        return
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def end(name):
+    path = prof.path_of({})
+    command = (prof.load(path) if prof.exists(path) else prof.DEFAULTS)["claude_command"]
+    with between_passes():
+        f, r = parked(name)
+        f.unlink()
+    log(f"{name}: no longer parked, ended by name{unread(f)}")
+    try:
+        stays = f". Its conversation stays: {by_hand(r, command)}"
+    except (KeyError, TypeError, AttributeError):  # a damaged record is ended too
+        stays = ""
+    print(f"{name} is no longer parked{unread(f)}{stays}")
+
+
 def main(args, now=None):
     try:
         if args[:1] == ["leave"]:
@@ -352,6 +419,8 @@ def main(args, now=None):
             related(*args[1:])
         elif args[:1] == ["tell"] and len(args) == 3:
             tell(*args[1:])
+        elif args[:1] == ["end"] and len(args) == 2:
+            end(args[1])
         else:
             return park(args, now or time.time())
         return 0
