@@ -32,7 +32,7 @@ class Host:
         self.reviews, self.review_comments, self.issue_comments = [], [], []
         self.patches = {"aaa": "@@ -1,2 +1,2 @@\n+x", "bbb": "@@ -9,2 +9,2 @@\n+x", "ccc": "@@ -1,2 +1,2 @@\n+y"}
         self.tickets, self.fail, self.calls, self.files = (0, ""), "", [], 1
-        self.limited, self.paid = 0, []
+        self.limited, self.paid, self.per_page, self.limited_at = 0, [], 1, ""
 
     def __call__(self, argv, cwd, env):
         self.calls.append((argv, cwd, env))
@@ -40,7 +40,7 @@ class Host:
             return (*self.tickets, "tracker down" if self.tickets[0] else "")
         assert argv[:3] == ["gh", "api", "-i"], argv
         path = argv[-1]
-        if self.limited:
+        if self.limited and self.limited_at in path:
             return 1, f"HTTP/2.0 403 Forbidden\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: {self.limited}\n\n{{}}", "gh: API rate limit exceeded (HTTP 403)"
         if self.fail and self.fail in path:
             return 1, "HTTP/2.0 404 Not Found\nX-Ratelimit-Remaining: 9\n\n{}", "HTTP 404\nnot found"
@@ -53,7 +53,7 @@ class Host:
         return code, f"HTTP/2.0 200 OK\nEtag: {etag}{link}\n\n{body}", error
 
     def has_next(self, path):
-        return "/issues/40/comments" in path and "&page=" not in path
+        return "/issues/40/comments" in path and "&page=" not in path and (self.per_page < 100 or len(self.issue_comments) > self.per_page)
 
     def answer(self, path):
         path, _, query = path.partition("?")
@@ -67,7 +67,7 @@ class Host:
         if path.endswith("/pulls/40/comments"):
             return 0, json.dumps(self.review_comments), ""
         if path.endswith("/issues/40/comments"):  # two pages
-            return 0, json.dumps(self.issue_comments[1:] if "page=2" in query else self.issue_comments[:1]), ""
+            return 0, json.dumps(self.issue_comments[self.per_page:] if "page=2" in query else self.issue_comments[:self.per_page]), ""
         if "/commits/" in path:
             return 0, json.dumps({"commit": {"committer": {"date": self.committed}}}), ""
         return 0, json.dumps({"state": self.state, "merged": False, "draft": self.draft, "head": {"sha": self.head},
@@ -298,6 +298,25 @@ class Sharing(Base):
         self.assertEqual(len(self.look()[0]), 3)
         self.assertEqual(len(self.host.paid), paid + 1)
 
+    def test_one_more_after_a_full_last_page_is_seen(self):
+        self.host.per_page = 100
+        self.host.issue_comments = [comment("ana", OLD, n) for n in range(100)]
+        self.assertEqual(self.look()[0], [])
+        self.host.issue_comments.append(comment("ana", NEW, 100))  # the first page stays the same, and so does its ETag
+        self.hub.begin()
+        self.assertEqual([e[1] for e in self.look()[0]], ["100"])
+
+    def test_the_limit_in_the_middle_of_a_comparison_is_no_push(self):
+        _, kept, _ = self.look()
+        self.host.head, self.host.limited, self.host.limited_at = "bbb", int(self.time) + 1200, "/compare/"
+        self.hub.begin()
+        new, snapshot, errors = events.read(self.record, self.profile, "/proj", {"A": "1"}, kept, self.host, self.now, self.hub)
+        self.assertEqual((new, snapshot["states"], len(errors), errors[0].startswith(events.LIMITED)), ([], kept["states"], 1, True))
+        self.host.issue_comments = [comment("ana", NEW, 1)]  # what is no push needs no comparison
+        self.hub = events.Hub(self.host, lambda: self.time)
+        new = events.read(self.record, self.profile, "/proj", {"A": "1"}, kept, self.host, self.now, self.hub)[0]
+        self.assertEqual(sorted(e[0] for e in new), ["issue_comment", "state"])
+
     def test_another_login_shares_nothing(self):
         self.look({"GH_CONFIG_DIR": "/one"})
         paid = len(self.host.paid)
@@ -320,7 +339,7 @@ class Sharing(Base):
         for _ in range(2):
             new, snapshot, errors = self.look()
             self.assertEqual((new, len(errors), errors[0].startswith(events.LIMITED)), ([], 1, True))
-            self.assertIn("12:20Z", errors[0])
+            self.assertIn("2026-12-24 12:20Z", errors[0])
         self.assertEqual(events.read(self.record, self.profile, "/proj", {"A": "1"}, kept, self.host, self.now, self.hub)[1], kept)
         self.hub.begin()
         self.look()
@@ -331,7 +350,8 @@ class Sharing(Base):
         self.assertEqual(len(self.host.paid), paid)
 
     def test_a_wait_that_nobody_can_tell_is_a_minute_and_none_is_longer_than_an_hour(self):
-        for headers, wait in (("Retry-After: 120", 120), ("X-Ratelimit-Remaining: 0", 60), ("X-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 99999999999", 3600), ("A: b", 60)):
+        for headers, wait in (("Retry-After: 120", 120), ("X-Ratelimit-Remaining: 0", 60), ("X-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 99999999999", 3600), ("A: b", 60),
+                              ("X-Ratelimit-Remaining: 4000\nX-Ratelimit-Reset: 4000", 60)):
             hub = events.Hub(lambda *a: (1, f"HTTP/2.0 403 Forbidden\n{headers}\n\n{{}}", "gh: secondary rate limit"), lambda: 1000)
             self.assertRaises(events.Limited, hub.get, "user", {})
             self.assertEqual(list(hub.until.values()), [1000 + wait], headers)
