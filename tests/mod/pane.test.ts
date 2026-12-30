@@ -360,7 +360,7 @@ test('text of a session is only text, and a row opens its window', async ($, on)
   expect(text).not.toContain('\u202e')
   expect(await ui.findAll({ type: 'Markdown' })).toHaveLength(0)
   await ui.press({ key: 'open:a](javascript:x)' })
-  expect(w.runs.at(-1)!.slice(2)).toEqual([expect.stringContaining('/scripts/window.py'), 'attach', 'a](javascript:x)\u202e'])
+  expect(w.runs.at(-1)!.slice(2)).toEqual([expect.stringContaining('/scripts/window.py'), 'show', 'a](javascript:x)\u202e'])
 })
 
 test('a window that cannot be opened says why', async ($, on) => {
@@ -652,7 +652,7 @@ test('with only a block, the pane does not say that nothing waits', async ($, on
   expect((await screen($)).text).not.toContain('Nothing waits on you')
 })
 
-test('a parked row has no window: pressing it says how to wake it', async ($, on) => {
+test('pressing a parked row says that it wakes, and asks for its window', async ($, on) => {
   const rows = [
     session('acme web', { status: 'parked', error: 'no such change' }),
     session('it\'s "$x"', { status: 'waking', error: 'no slot' }),
@@ -664,10 +664,11 @@ test('a parked row has no window: pressing it says how to wake it', async ($, on
   await ui.press({ key: 'open:acme web' })
   await ui.press({ key: 'open:it\'s "$x"' })
 
-  expect(w.runs.filter(a => String(a[2]).endsWith('window.py'))).toEqual([])
-  const toasts = w.toasts.map(t => JSON.parse(t).text ?? t).join('\n')
-  expect(toasts).toContain('/scripts/watch.py wake "acme web"')
-  expect(toasts).toContain(`/scripts/watch.py wake 'it'\\''s "$x"'`)
+  const asked = w.runs.filter(a => String(a[2]).endsWith('window.py'))
+  expect(asked.map(a => a.slice(3))).toEqual([['show', 'acme web'], ['show', 'it\'s "$x"']])
+  const toasts = w.toasts.map(t => JSON.parse(t).text ?? t)
+  expect(toasts).toHaveLength(2)
+  expect(toasts[0]).toContain('Waking acme web')
 })
 
 test('a report does not wait for the tab marks', async ($, on) => {
@@ -773,7 +774,7 @@ test('the number and text of a class row press to its session, or to its link wh
     'open:shop#40', 'link:https://github.com/acme/shop/pull/40', 'go:https://example.test/r', 'link:https://example.test/r',
   ])
   await ui.press({ key: 'open:shop#40' })
-  expect(w.runs.at(-1)!.slice(2)).toEqual([expect.stringContaining('/scripts/window.py'), 'attach', 'shop#40'])
+  expect(w.runs.at(-1)!.slice(2)).toEqual([expect.stringContaining('/scripts/window.py'), 'show', 'shop#40'])
   await ui.press({ key: 'go:https://example.test/r' })
   expect(w.runs.at(-1)).toEqual(['open', 'https://example.test/r'])
   await ui.press({ key: 'link:https://github.com/acme/shop/pull/40' })

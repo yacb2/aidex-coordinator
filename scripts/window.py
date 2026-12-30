@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""window.py open|attach|detach|close [--keep] [arguments of that command]: runs the profile's window command and, where the
+"""window.py show <name>: brings the window of a session to the front; one with no window gets it, a parked one is woken first.
+window.py open|attach|detach|close [--keep] [arguments of that command]: runs the profile's window command and, where the
 tiler is installed, tiles the windows after it. close refuses a session that still holds a port, a container or a simulator
 (--keep: it stays up on purpose), and close and detach refuse one that is not idle, before the command looks at anything.
 """
+import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -19,6 +22,7 @@ import coordinator_profile as prof  # noqa: E402
 
 VERBS = ("open", "attach", "detach", "close")
 WAIT = 5  # seconds: the tiler sees a new or closed window a moment after the command returns
+WAKING, PAUSE = 60, 2  # seconds that a woken session has to come up, and between two looks at it
 TILER_LIMIT = 10  # seconds for each call of the tiler: one that waits for a permission of the system never answers
 
 
@@ -95,10 +99,59 @@ def windows(space):
     return {f[2] for f in rows if len(f) > 5 and f[5] == space}
 
 
-def main(args):
+def show(name, folder):
+    """The exit code. A second press while the first is at work does nothing: both would open a window."""
+    lock = prof.config() / f"tmp/coordinator-show-{hashlib.sha1(name.encode()).hexdigest()[:12]}.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return bring(name, folder)
+
+
+def bring(name, folder):
+    """The exit code; why it could not, on stderr."""
+    def one():
+        found = (look("sweep.py", name) or {}).get("sessions")
+        return found[0] if found and len(found) == 1 else found
+
+    def no(why):
+        print(f"window: {name!r}: {why}", file=sys.stderr)
+        return 1
+
+    s = one()
+    if s is None:
+        return no("the sweep failed, so nobody knows where it is")
+    if not isinstance(s, dict):
+        return no(f"{len(s)} sessions have exactly that name")
+    if s["status"] == "parked":
+        code = subprocess.run([sys.executable, "-I", str(HERE / "watch.py"), "wake", name]).returncode
+        s = one()
+        if code and (not isinstance(s, dict) or s["status"] == "parked"):  # else the watcher was waking it at that moment
+            return code
+    end = time.monotonic() + WAKING
+    while not isinstance(s, dict) or s["status"] in ("parked", "waking"):
+        if time.monotonic() >= end:
+            return no(f"it was woken and is not up after {WAKING} s")
+        time.sleep(PAUSE)
+        s = one()
+    if s["window"] == "none":
+        return main(["attach", name], is_asked=True)
+    focus = os.path.join(folder, "focus.sh")
+    if not os.path.isfile(focus):
+        return no(f"it has a window already ({s['window']}), and window_commands has no focus.sh to bring it to the front")
+    return subprocess.run(["sh", focus, name]).returncode
+
+
+def main(args, is_asked=False):
+    """is_asked: the owner asked to see it now, so the new window may take the keyboard."""
     verb = args[0] if args else ""
-    if verb not in VERBS:
-        print("usage: window.py open|attach|detach|close [--keep] [arguments of that command]", file=sys.stderr)
+    if verb == "show" and (len(args) != 2 or args[1].startswith("-")):
+        verb = ""
+    if verb not in (*VERBS, "show"):
+        print("usage: window.py show <name>, or window.py open|attach|detach|close [--keep] [arguments of that command]", file=sys.stderr)
         return 2
     keep, rest = "--keep" in args, [a for a in args[1:] if a != "--keep"]
     path = prof.path_of({})
@@ -110,7 +163,10 @@ def main(args):
     if not p["window_commands"]:
         print("window: the profile names no 'window_commands': ask the owner to do it by hand", file=sys.stderr)
         return 1
-    command = os.path.join(prof.folder(path, p["window_commands"]), verb + ".sh")
+    folder = prof.folder(path, p["window_commands"])
+    if verb == "show":
+        return show(args[1], folder)
+    command = os.path.join(folder, verb + ".sh")
     if verb in ("close", "detach"):
         # Only the session that is checked here may reach the command, and nothing that turns its own checks off.
         if len([a for a in rest if a != "--dry-run"]) != 1 or rest[-1].startswith("-"):
@@ -124,7 +180,7 @@ def main(args):
     if not space:
         return subprocess.run(["sh", command, *rest]).returncode
     before = windows(space)
-    if before is not None and verb in ("open", "attach"):  # the new window does not take the keyboard from the owner
+    if before is not None and verb in ("open", "attach") and not is_asked:  # the new window does not take the keyboard from the owner
         tiler("hold", "8", capture_output=True)
     code = subprocess.run(["sh", command, *rest]).returncode
     end, after = time.monotonic() + WAIT, None if before is None else windows(space)

@@ -18,6 +18,7 @@ const DAY_TIMEOUT_MS = 270_000 // above what panel.py gives day.py
 const ATTEND_TIMEOUT_MS = 600_000 // several windows, one after the other
 const STATUS_TIMEOUT_MS = 90_000 // above what panel.py gives status_command
 const LABEL_COLUMNS = 9
+const SHOW_MS = 150_000 // a parked session has a minute to come up before its window opens
 const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
 // Keys of the person's theme, so that each reads on a dark and on a light one.
 const COLORS: Record<Kind, string> = {
@@ -296,10 +297,10 @@ async function openUrl($: EngineInterface, url: string) {
   await launch($, ['open', href], href)
 }
 
-async function launch($: EngineInterface, argv: string[], what: string) {
+async function launch($: EngineInterface, argv: string[], what: string, timeoutMs = 60_000) {
   let reason = ''
   try {
-    const out = await run($, argv, 60_000)
+    const out = await run($, argv, timeoutMs)
     if (out.exitCode !== 0) reason = lastLine(out.stderr) ?? `exit ${out.exitCode}`
   } catch (error) {
     reason = why(error)
@@ -342,13 +343,10 @@ async function tell($: EngineInterface, label: string, line: (self: Who) => stri
   }
 }
 
-/** For the owner to type: a name may hold what a shell would read. */
-const quoted = (text: string) => (/^[^"$`\\!]*$/.test(text) ? `"${text}"` : `'${text.replace(/'/g, `'\\''`)}'`)
-
-/** A parked session has no window to show. */
-function sayHowToWake($: EngineInterface, session: string) {
-  const name = clean(session)
-  $.ui.toast(`${name} is parked: it has no window. Wake it with: python3 ${$.plugin.root}/scripts/watch.py wake ${quoted(name)}`)
+/** Brings its window to the front, or gives it one; waking a parked one takes a while. */
+async function showSession($: EngineInterface, session: string, isParked: boolean) {
+  if (isParked) $.ui.toast(`Waking ${clean(session)}: its window opens in a moment`)
+  await launch($, [...script($, 'window.py'), 'show', session], session, SHOW_MS)
 }
 
 const reportAs = (self: Who, event: string, body: string) => `[${self.name}] ${ownName(self.events, event)}: ${body}`
@@ -548,8 +546,7 @@ export const register: Register = on => {
         </Box>
       </Box>
     )
-    const show = (name: string, isParked: boolean) =>
-      isParked ? sayHowToWake($, name) : launch($, [...script($, 'window.py'), 'attach', name], name)
+    const show = (name: string, isParked: boolean) => showSession($, name, isParked)
     const press = (entry: Entry) => show(entry.session!, entry.isParked)
     const row = (entry: Entry, i: number) => {
       const { session, url } = entry

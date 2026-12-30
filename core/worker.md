@@ -28,7 +28,8 @@ OWNER-TURN is sent for you, never by hand. When a send fails, look up the live n
 the coordinator.
 
 ## What waits for {{owner}}, and where
-Reading, local tests, commits of your own paths in the workspace, your page and its rounds need no go: do them. These wait:
+Reading, local tests, commits of your own paths in the workspace, your page and its rounds need no go: do them. A decision of
+{{owner}}'s is never yours, however clear it looks: recommend, and wait. These wait:
 
 | What | Where |
 |---|---|

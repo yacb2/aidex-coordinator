@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -38,7 +39,8 @@ class Base(unittest.TestCase):
         for verb in window.VERBS:
             self.command(verb)
         (self.tmp / "windows").write_text("")
-        for p in (mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.tmp), "PATH": f"{self.tmp}/none:/usr/bin:/bin"}),
+        for p in (mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.tmp), "PATH": f"{self.tmp}/none:/usr/bin:/bin",
+                                               "CLAUDE_CONFIG_DIR": str(self.tmp / "config")}),
                   mock.patch.object(window, "WAIT", 0.3), mock.patch.object(window, "look", self.look)):
             p.start()
             self.addCleanup(p.stop)
@@ -95,6 +97,84 @@ class SilentTiler(Base):
     def test_one_that_does_not_list_is_not_asked_again(self):
         self.silent("windows")
         self.assertEqual(self.call("attach", "AC-12 form")[1], ["tatami windows", "attach AC-12 form"])
+
+
+class Show(Base):
+    """What a pressed row does."""
+
+    def setUp(self):
+        super().setUp()
+        self.command("focus")
+        self.states, self.woken = [], []
+        for p in (mock.patch.object(window.time, "sleep"), mock.patch.object(window, "WAKING", 0.5), mock.patch.object(window, "PAUSE", 0)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def look(self, script, *args):
+        if not self.states:
+            return super().look(script, *args)
+        s = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        return s if s is None else {"sessions": [{"status": status, "window": where, "cwd": "/"} for status, where in s]}
+
+    def show(self, *states, wakes=0):
+        self.states = list(states)
+        real = subprocess.run
+
+        def run(argv, **more):
+            if str(argv[2:3]).find("watch.py") < 0:
+                return real(argv, **more)
+            self.woken.append(argv[3:])
+            return subprocess.CompletedProcess(argv, wakes)
+        with mock.patch.object(window.subprocess, "run", run):
+            return self.call("show", "AC-12 form")
+
+    def test_one_with_a_window_comes_to_the_front(self):
+        self.assertEqual(self.show([("busy", "ttys001")]), (0, ["focus AC-12 form"], ""))
+
+    def test_one_with_no_window_gets_it_and_the_keyboard(self):
+        self.tiler()
+        code, log, _ = self.show([("idle", "none")])
+        self.assertEqual((code, "attach AC-12 form" in log), (0, True))
+        self.assertFalse([x for x in log if "hold" in x])
+
+    def test_a_parked_one_is_woken_first(self):
+        code, log, _ = self.show([("parked", "none")], [("waking", "none")], [], [("busy", "none")])
+        self.assertEqual((code, log, self.woken), (0, ["attach AC-12 form"], [["wake", "AC-12 form"]]))
+
+    def test_one_that_is_waking_is_not_woken_twice(self):
+        self.assertEqual(self.show([("waking", "none")], [("busy", "none")])[:2], (0, ["attach AC-12 form"]))
+        self.assertEqual(self.woken, [])
+
+    def test_one_that_the_watcher_was_waking_at_that_moment_is_waited_for(self):
+        code, log, _ = self.show([("parked", "none")], [("waking", "none")], [("busy", "none")], wakes=1)
+        self.assertEqual((code, log), (0, ["attach AC-12 form"]))
+
+    def test_a_second_press_opens_nothing(self):
+        def attach(*args, **more):
+            self.assertEqual(window.main(["show", "AC-12 form"]), 0)  # pressed again while the first is at work
+            return 0
+        with mock.patch.object(window, "bring", side_effect=attach) as bring:
+            self.show([("waking", "none")])
+            self.assertEqual(bring.call_count, 1)
+        self.assertEqual(self.show([("idle", "none")])[1], ["attach AC-12 form"])  # and one after it works
+
+    def test_what_stops_it_is_said_and_nothing_runs(self):
+        for states, wakes, why in (([None], 0, "sweep failed"), ([[]], 0, "0 sessions"), ([[("idle", "none")] * 2], 0, "2 sessions"),
+                                   ([[("parked", "none")]], 1, ""), ([[("waking", "none")]], 0, "not up after")):
+            with self.subTest(why=why):
+                code, log, err = self.show(*states, wakes=wakes)
+                self.assertEqual((code, log), (1, []))
+                self.assertIn(why, err)
+
+    def test_without_the_command_it_says_where_the_window_is(self):
+        (self.tmp / "win/focus.sh").unlink()
+        code, log, err = self.show([("busy", "ttys001")])
+        self.assertEqual((code, log), (1, []))
+        self.assertIn("ttys001", err)
+
+    def test_it_takes_one_name(self):
+        for args in (["show"], ["show", "a", "b"], ["show", "--x"]):
+            self.assertEqual(self.call(*args)[:2], (2, []))
 
 
 class Commands(Base):

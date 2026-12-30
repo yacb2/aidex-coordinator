@@ -40,12 +40,14 @@ folder.
 
 ## Show, detach, close
 
-    python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/window.py" attach|detach|close "<exact name>"
+    python3 -I "${CLAUDE_PLUGIN_ROOT}/scripts/window.py" show|attach|detach|close "<exact name>"
 
 Never move a window in another way, and never end the process yourself.
 
+- **show** is what a pressed row of the pane does: the window to the front, or a new one, and a parked session woken first. The
+  window takes the keyboard: only when the owner asks to see that session.
 - **attach** opens a window on a live session that has none. A parked one first has to wake: message it, and attach once the sweep
-  lists it live.
+  lists it live, or `show` it.
 - **detach** closes the window and the session goes on. Only for one that waits on others and holds no question for the owner.
 - **close** ends the session for good. In this order:
   1. Sweep it. Its last text must say that it finished, and its item must be closed.
