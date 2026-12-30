@@ -5,8 +5,9 @@ open_worker.py --template    where the template of the first prompt is
 Opens a worker from a first prompt written on the steps of skills/open/worker-prompt.md, or of worker-prompt.md in the project's own
 folder of texts. A worker in a folder with no profile gets this project's, by a variable. Refuses, opening nothing: a first line
 that is not the name, a step missing, empty or as in the template, a name in use, {{SIBLINGS}} with no reference to look for.
-{{SIBLINGS}} becomes the output of the profile's related_command, or the sessions that name the same work. The settings file comes from the name, the
---work references or the folder, by launch_settings. With no window_commands in the profile it prints the command for the owner to type.
+The profile's related_command is asked whenever there is a reference, and refuses with any exit but 0. {{SIBLINGS}} becomes its output, or the
+sessions that name the same work. The settings file comes from the name, the --work references or the folder, by launch_settings. With no
+window_commands in the profile it prints the command for the owner to type.
 Without --folder it opens in the project's folder: from a git worktree, in its main checkout.
 It says `opened` once the session is up, not when the window is.
 """
@@ -101,6 +102,15 @@ def check_prompt(name, text, template):
         raise Refused(f"step {', '.join(same)} as it is in the template: write what holds for this worker")
 
 
+def in_line(text):
+    """What a command said, with the words of others in it: one line, with no key of a terminal."""
+    return " ".join(CONTROL.sub("?", text.replace("\t", " ")).split())[:300]
+
+
+def quote(text):
+    return "\n".join("> " + line for line in text.split("\n"))
+
+
 def siblings(p, project, name, works, sessions):
     wrong = [w for w in [*works, *references(name)] if not REFERENCE.fullmatch(w)]
     if wrong:
@@ -108,15 +118,15 @@ def siblings(p, project, name, works, sessions):
     if not works and not references(name):
         raise Refused(f"the prompt has {PLACEHOLDER} and the name carries no reference: pass --work <shop#40 or AC-12>")
     if p["related_command"]:
-        command = [*p["related_command"], *(works or references(name))]
+        command = [*p["related_command"], *dict.fromkeys([*works, *references(name)])]
         try:
             r = subprocess.run(command, capture_output=True, text=True, timeout=120, cwd=project)
         except (OSError, subprocess.SubprocessError) as e:
             raise Refused(f"the related_command failed: {e}")
         if r.returncode:
-            raise Refused(f"the related_command exited {r.returncode}: {(r.stderr or r.stdout).strip()[:300]}")
+            raise Refused(f"the related_command exited {r.returncode}: {in_line(r.stderr or r.stdout)}")
         if r.stderr.strip():
-            print(f"related_command: {r.stderr.strip()[:300]}", file=sys.stderr)
+            print(f"related_command: {in_line(r.stderr)}", file=sys.stderr)
         lines = r.stdout.strip().split("\n")
         if len(lines) > FIRST + LAST:
             lines[FIRST:-LAST] = [f"({len(lines) - FIRST - LAST} more lines, not shown. All of them, from {project}: {shlex.join(command)})"]
@@ -128,9 +138,9 @@ def siblings(p, project, name, works, sessions):
 
 
 def references(name):
-    """The changes and tickets that a name carries, as a person writes them."""
-    changes = re.findall(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+", name)
-    return changes or re.findall(r"\b[A-Z][A-Z0-9]*-[0-9]+\b", name)[:1]
+    """The changes of a name, or its ticket, whichever comes first, as a person writes them. What comes after is only mentioned."""
+    found = [m[0] for m in re.finditer(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+|\b[A-Z][A-Z0-9]*-[0-9]+\b", name) if REFERENCE.fullmatch(m[0])]
+    return [f for f in found if "#" in f] if found and "#" in found[0] else found[:1]
 
 
 def fits(key, args, project):
@@ -164,9 +174,17 @@ def plan(args):
         raise Refused(f"a session is already called {args.name!r}: reach that one, or choose another name")
     if same["unreadable"]:
         raise Refused(f"the name of the live session with pid {same['unreadable'][0]} cannot be read now, so it may be this one: try again")
+    works = args.work or []
+    if p["related_command"] and PLACEHOLDER not in text:  # it may say that this work is somebody else's, whatever the prompt shows
+        if works or references(args.name):
+            answer = siblings(p, project, args.name, works, found["sessions"])
+            answer = CONTROL.sub("?", answer.replace("\t", "    "))
+            print(f"related_command:\n{quote(answer)}", file=sys.stderr)  # what it could not read is in there
+        else:
+            print("related_command was not asked: the name carries no reference that it takes, and there is no --work", file=sys.stderr)
     if PLACEHOLDER in text:
-        lines = siblings(p, project, args.name, args.work or [], found["sessions"]).split("\n")
-        text = text.replace(PLACEHOLDER, "\n".join("> " + line for line in lines))  # titles that others wrote: quoted, never a step
+        # Titles that others wrote: quoted, never a step.
+        text = text.replace(PLACEHOLDER, quote(siblings(p, project, args.name, works, found["sessions"])))
     text = text.replace("\t", "    ")
     if CONTROL.search(text):  # a window command may type the prompt in a terminal, where a control character is a key
         raise Refused(f"the prompt has a control character: {CONTROL.search(text)[0]!r}")

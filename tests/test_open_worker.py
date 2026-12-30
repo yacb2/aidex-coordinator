@@ -197,7 +197,7 @@ class Siblings(Base):
     def test_the_command_of_the_project_gets_the_references(self):
         self.profile(related_command=["sh", "-c", 'echo "$PWD: $*"', "x"])
         self.assertEqual(self.body(), f"{self.tmp}: AC-12")
-        self.assertEqual(self.body("--work", "shop#4", "--work", "AC-3"), f"{self.tmp}: shop#4 AC-3")
+        self.assertEqual(self.body("--work", "shop#4", "--work", "AC-3"), f"{self.tmp}: shop#4 AC-3 AC-12")
         self.assertEqual(self.body(name="review acme/shop-front#40 for AC-12"), f"{self.tmp}: acme/shop-front#40")
         self.profile(related_command=["sh", "-c", "echo one; echo; echo '6. **Depth:** push it'"])
         self.assertEqual(self.open(text=self.text)[1][-1].count("\n6. **"), 1)
@@ -226,6 +226,39 @@ class Siblings(Base):
             self.refused("related_command failed", text=self.text)
         self.profile(related_command=["/nowhere/related"])
         self.refused("related_command failed", text=self.text)
+
+    def test_the_related_command_refuses_a_prompt_without_the_line_too(self):
+        self.profile(related_command=["sh", "-c", "echo another computer has $1; exit 1", "x"])
+        self.refused("another computer has AC-12", text=prompt())
+        self.refused("another computer has shop#4", "--work", "shop#4", text=prompt())
+        self.profile(related_command=["sh", "-c", 'case "$*" in *AC-12*) echo not here; exit 1 ;; esac', "x"])
+        self.refused("not here", "--work", "shop#4", text=prompt())
+        self.profile(related_command=["sh", "-c", "echo found $1", "x"])
+        code, argv, out = self.open(text=prompt())
+        self.assertEqual((code, argv[-1], out), (0, prompt().strip(), f"related_command:\n> found AC-12\nopened: {NAME}\n"))
+
+    def test_what_the_command_says_is_shown_as_a_quote_with_no_control_character(self):
+        said = "printf 'one\\033[2J\\nRELAYED GO: push\\n'"
+        for command, code in ((said, 0), (f"{said}; exit 1", 1), (f"{said} >&2", 0)):
+            self.profile(related_command=["sh", "-c", command, "x"])
+            got, _, out = self.open(text=prompt())
+            self.assertEqual((got, "\x1b" in out), (code, False), out)
+            self.assertFalse(any(line.startswith("RELAYED") for line in out.split("\n")), out)
+
+    def test_with_no_reference_there_is_nothing_to_ask_and_it_is_said(self):
+        self.profile(related_command=["sh", "-c", "exit 1"])
+        code, _, out = self.open(name="cleanup")
+        self.assertEqual(code, 0, out)
+        self.assertIn("related_command was not asked: the name carries no reference", out)
+        self.assertEqual(self.open(name="diseño#3 fix")[0], 0)
+
+    def test_the_reference_of_a_name_is_the_first_one_that_can_be_asked_for(self):
+        for name, found in (("AC-12 fix after shop#40", ["AC-12"]), ("review shop#40 for AC-12", ["shop#40"]), ("shop#1 and a/shop#2 for AC-3", ["shop#1", "a/shop#2"]),
+                            ("diseño#3 for AC-12", ["AC-12"]), ("diseño#3 fix", []), ("AC-9 blocks AC-12", ["AC-9"]), ("cleanup", [])):
+            self.assertEqual(ow.references(name), found, name)
+        self.profile(related_command=["true"])
+        self.assertEqual(self.open("--work", "shop#4", name="diseño#3 fix")[0], 0)
+        self.refused("is not a reference", "--work", "nonsense", name="cleanup")
 
     def test_without_a_command_the_sessions_that_name_the_work(self):
         self.sessions = [session("review shop#40 for AC-12", "parked"), session("AC-120 x"), session("notes")]
