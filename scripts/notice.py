@@ -9,6 +9,8 @@ its watcher's, and one that is younger than WAIT may still be on its way. `text`
 has no word of the message nor of an error, which somebody else wrote and a turn could take for an order.
 """
 import concurrent.futures
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -28,6 +30,21 @@ WAIT, WAIT_BUSY = 3 * 60, 15 * 60  # seconds that a message has to arrive by its
 WAKES = 3  # failed wakes of a session after which somebody has to look
 DAYS, NAMES, TOLD = 14, 80, 1000  # how long a name that was seen is asked for, how many of them, and how many keys are kept
 AT_ONCE, LIMIT = 8, 20  # sessions asked for at the same time; seconds for each call of the bridge
+
+
+@contextlib.contextmanager
+def kept_file(path):
+    """(the keys that were told, {name: when it was last seen}), to change in place. Alone: two coordinators run during a handoff."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = sweep.record(path) or {}
+        told = old["told"] if isinstance(old.get("told"), list) else []
+        names = old["names"] if isinstance(old.get("names"), dict) else {}
+        before = json.dumps([told, names])
+        yield told, names
+        if json.dumps([told, names]) != before:
+            park.write(path, json.dumps({"told": told, "names": names}))
 
 
 def quoted(name):
@@ -54,7 +71,7 @@ def unread(client, project, sessions, now):
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         asked = {name: pool.submit(ask, client, project, name) for name in names}
     for name, answer in asked.items():
-        wait = WAIT_BUSY if sessions[name] in ("busy", "this session") else WAIT
+        wait = WAIT_BUSY if sessions[name] in ("busy", "this session", "not listed") else WAIT
         try:
             for number, sender, text, at in answer.result():
                 if at is not None and at <= (now - wait) * 1000:
@@ -90,20 +107,21 @@ def main(args):
         path = prof.path_of({})
         p = prof.load(path)
         kept = prof.config() / f"tmp/coordinator-told-{hashlib.sha1(str(path).encode()).hexdigest()[:12]}.json"
-        old, now = sweep.record(kept) or {}, time.time()
-        told = old["told"] if isinstance(old.get("told"), list) else []
-        seen = old["names"] if isinstance(old.get("names"), dict) else {}
-        if is_told:  # never forgotten for being away for a while: a key is of one message, or of one park
-            park.write(kept, json.dumps({"told": [*told, *(k for k in given if k not in told)][-TOLD:], "names": seen}))
-            return 0
-        fresh = {n: now if n not in seen or status != "closed" else seen[n] for n, status in given.items()}
-        names = {n: at for n, at in {**seen, **fresh}.items() if isinstance(at, (int, float)) and now - at < DAYS * 86400}
-        names = dict(sorted(names.items(), key=lambda x: x[1])[-NAMES:])
-        if set(names) != set(seen) or any(now - seen[n] > 3600 for n in names if names[n] == now):  # not a write for every look
-            park.write(kept, json.dumps({"told": told, "names": names}))
+        now = time.time()
+        with kept_file(kept) as (told, names):
+            if is_told:  # never forgotten for being away for a while: a key is of one message, or of one park
+                told[:] = [*told, *(k for k in given if k not in told)][-TOLD:]
+                return 0
+            for n, status in given.items():
+                at = names.get(n)
+                if not isinstance(at, (int, float)) or (status != "closed" and now - at > 3600):  # not a write for every look
+                    names[n] = now
+            left = sorted((x for x in names.items() if isinstance(x[1], (int, float)) and now - x[1] < DAYS * 86400), key=lambda x: x[1])[-NAMES:]
+            names.clear()
+            names.update(left)
         items, error = asleep(prof.records(path, p)), None
         if p["bridge_client"]:
-            more, error = unread(prof.folder(path, p["bridge_client"]), path.parents[2], {n: given.get(n, "closed") for n in names}, now)
+            more, error = unread(prof.folder(path, p["bridge_client"]), path.parents[2], {n: given.get(n, "not listed") for n in names}, now)
             items += more
         keys = [i["key"] for i in items]
     except (prof.ProfileError, OSError) as e:

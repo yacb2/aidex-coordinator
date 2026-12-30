@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -91,6 +92,28 @@ class Notices(unittest.TestCase):
         self.assertEqual(sorted(self.call(**{"new hub": "this session"})["new"]), ["message 7", "message 8"])
         with mock.patch.object(notice.time, "time", lambda: NOW + 15 * 86400):
             self.assertEqual(self.call(**{"new hub": "this session"})["items"], [])
+
+    def test_another_live_coordinator_is_not_called_closed(self):
+        self.box("old hub", (7, "x", "2027-01-15T07:55:00Z"))
+        self.call(**{"old hub": "this session"})
+        self.assertEqual(self.call(**{"new hub": "this session"})["items"], [])
+        self.box("old hub", (7, "x", "2027-01-15T07:40:00Z"))
+        self.assertIn("(not listed)", self.call(**{"new hub": "this session"})["items"][0]["text"])
+
+    def test_what_another_process_tells_during_a_look_stays(self):
+        write, told = notice.park.write, []
+
+        def between(*args):
+            if not told:
+                told.append(subprocess.Popen([sys.executable, "-I", str(ROOT / "scripts/notice.py"), "--told", '["message 7"]']))
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    told[0].wait(1)  # it waits for its turn
+            write(*args)
+        with mock.patch.object(notice.park, "write", between):
+            self.call(**{"AC-1": "idle"})
+        self.assertEqual(told[0].wait(10), 0)
+        self.box("AC-1", (7, "x", "2027-01-15T07:00:00Z"))
+        self.assertEqual(self.call(**{"AC-1": "idle"})["new"], [])
 
     def test_a_session_at_work_has_more_time(self):
         self.box("AC-1", (7, "x", "2027-01-15T07:50:00Z"))
