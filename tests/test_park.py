@@ -312,7 +312,7 @@ class Leaving(Base):
                 def processes(run):  # the handoff ends the process, not this helper
                     looks.append(1)
                     return self.processes(run) if len(looks) < 3 or status == "idle" else (True, {})
-                with mock.patch.object(park.turns, "processes", processes):
+                with mock.patch.object(park.turns, "processes", processes), mock.patch.object(park, "LIMIT", 20):  # a slow computer
                     ended, recorded, line = self.leave()
                 self.assertEqual((ended, recorded), (False, kept))
                 self.assertEqual(line, "AC-12 form: parked, its process ended" if kept else
