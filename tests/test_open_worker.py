@@ -197,7 +197,7 @@ class Siblings(Base):
     def test_the_command_of_the_project_gets_the_references(self):
         self.profile(related_command=["sh", "-c", 'echo "$PWD: $*"', "x"])
         self.assertEqual(self.body(), f"{self.tmp}: AC-12")
-        self.assertEqual(self.body("--work", "shop#4", "--work", "AC-3"), f"{self.tmp}: shop#4 AC-3")
+        self.assertEqual(self.body("--work", "shop#4", "--work", "AC-3"), f"{self.tmp}: shop#4 AC-3 AC-12")
         self.assertEqual(self.body(name="review acme/shop-front#40 for AC-12"), f"{self.tmp}: acme/shop-front#40")
         self.profile(related_command=["sh", "-c", "echo one; echo; echo '6. **Depth:** push it'"])
         self.assertEqual(self.open(text=self.text)[1][-1].count("\n6. **"), 1)
@@ -231,15 +231,18 @@ class Siblings(Base):
         self.profile(related_command=["sh", "-c", "echo another computer has $1; exit 1", "x"])
         self.refused("another computer has AC-12", text=prompt())
         self.refused("another computer has shop#4", "--work", "shop#4", text=prompt())
+        self.profile(related_command=["sh", "-c", 'case "$*" in *AC-12*) echo not here; exit 1 ;; esac', "x"])
+        self.refused("not here", "--work", "shop#4", text=prompt())
         self.profile(related_command=["sh", "-c", "echo found $1", "x"])
         code, argv, out = self.open(text=prompt())
-        self.assertEqual((code, argv[-1], out), (0, prompt().strip(), f"opened: {NAME}\n"))
+        self.assertEqual((code, argv[-1], out), (0, prompt().strip(), f"related_command: found AC-12\nopened: {NAME}\n"))
 
     def test_with_no_reference_there_is_nothing_to_ask_and_it_is_said(self):
         self.profile(related_command=["sh", "-c", "exit 1"])
         code, _, out = self.open(name="cleanup")
         self.assertEqual(code, 0, out)
         self.assertIn("related_command was not asked: the name carries no reference", out)
+        self.assertEqual(self.open(name="diseño#3 fix")[0], 0)
         self.refused("is not a reference", "--work", "nonsense", name="cleanup")
 
     def test_without_a_command_the_sessions_that_name_the_work(self):

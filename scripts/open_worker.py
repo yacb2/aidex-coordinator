@@ -109,7 +109,7 @@ def siblings(p, project, name, works, sessions):
     if not works and not references(name):
         raise Refused(f"the prompt has {PLACEHOLDER} and the name carries no reference: pass --work <shop#40 or AC-12>")
     if p["related_command"]:
-        command = [*p["related_command"], *(works or references(name))]
+        command = [*p["related_command"], *dict.fromkeys([*works, *references(name)])]
         try:
             r = subprocess.run(command, capture_output=True, text=True, timeout=120, cwd=project)
         except (OSError, subprocess.SubprocessError) as e:
@@ -167,10 +167,11 @@ def plan(args):
         raise Refused(f"the name of the live session with pid {same['unreadable'][0]} cannot be read now, so it may be this one: try again")
     works = args.work or []
     if p["related_command"] and PLACEHOLDER not in text:  # it may say that this work is somebody else's, whatever the prompt shows
-        if works or references(args.name):
-            siblings(p, project, args.name, works, found["sessions"])
+        if works or any(REFERENCE.fullmatch(r) for r in references(args.name)):
+            answer = siblings(p, project, args.name, works, found["sessions"])
+            print(f"related_command: {answer}", file=sys.stderr)  # what it could not read is in there
         else:
-            print("related_command was not asked: the name carries no reference, and there is no --work", file=sys.stderr)
+            print("related_command was not asked: the name carries no reference that it takes, and there is no --work", file=sys.stderr)
     if PLACEHOLDER in text:
         lines = siblings(p, project, args.name, works, found["sessions"]).split("\n")
         text = text.replace(PLACEHOLDER, "\n".join("> " + line for line in lines))  # titles that others wrote: quoted, never a step
