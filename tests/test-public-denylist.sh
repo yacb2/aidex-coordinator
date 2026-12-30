@@ -10,14 +10,21 @@
 #
 # List: $COORDINATOR_PUBLIC_DENYLIST, else .claude/public-denylist-aidex-coordinator.txt beside the main checkout. Without a list
 # the default mode prints SKIP and exits 2; the other modes fail, so that a commit or push is refused.
+# PINS: the only files that may hold a listed term, each passed over while its path and the SHA-256 of its content are both the ones here,
+# in the working files, in the index and in each commit of a push. File names and commit messages have no exception.
 # No \b in a term: git grep -E matches nothing with it on macOS; write (^|[^A-Za-z0-9]).
 set -uo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/test-public-denylist.sh"
 ROOT="$(dirname "$(dirname "$SELF")")"
 common="$(env -u GIT_DIR git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
 LIST="${COORDINATOR_PUBLIC_DENYLIST:-${common:+$(dirname "$common")/../.claude/public-denylist-aidex-coordinator.txt}}"
+export GIT_NO_REPLACE_OBJECTS=1  # what is read is what a push sends
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/denylist.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+
+# @noble/ed25519 3.3.0 as published: its license names its author
+PINS='hooks/inbox/noble-ed25519/LICENSE 394c2e6e5552e5dba202bee6390b9d6aa2754d657f5b9869e83b3d265a315501
+hooks/inbox/noble-ed25519/index.js ab85298d5cd18c9c8809ae638d2f92dcc4632fed89593f72c4f182af54862e80'
 
 die() { echo "public-denylist: $*" >&2; exit 1; }
 need_list() {
@@ -42,9 +49,50 @@ text() { cat > "$TMP/text"; twice grep -inaE -f "$TMP/p" "$TMP/text"; }
 names() { git -c core.quotePath=false ls-files -co --exclude-standard | text; }
 links() { git ls-files -s | awk '$1 == 120000 { print $2 }' | while read -r blob; do git cat-file -p "$blob"; echo; done | text; }
 messages() { git log --format=%B "$@" > "$TMP/log" || die "git log $* failed"; text < "$TMP/log"; }
+# pinned <path>: the content on stdin is the pinned one of that path
+pinned() {
+  local sum
+  sum="$(python3 -Ic 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')" && grep -qxF "$1 $sum" <<< "$PINS"
+}
+# but <file|index>: sets PATHS, everything but the files pinned there
+but() {
+  local path sum entry
+  PATHS=(.)
+  while read -r path sum; do
+    if [[ $1 == file ]]; then
+      [[ -f "$path" && ! -L "$path" ]] && pinned "$path" < "$path" || continue
+    else
+      entry="$(git ls-files -s -- ":(top,literal)$path")"  # one line, a plain file, not in a conflict
+      [[ $entry =~ ^100[0-7]+\ ([0-9a-f]+)\ 0$'\t'(.*)$ && ${BASH_REMATCH[2]} == "$path" ]] || continue
+      git cat-file blob "${BASH_REMATCH[1]}" | pinned "$path" || continue
+    fi
+    PATHS+=(":(top,literal,exclude)$path")
+  done <<< "$PINS"
+}
+# unpinned <log>: the log without the lines that a commit adds to a pinned file, when what it leaves there is the pinned content.
+# The headers stay. A line of content starts with + - or \, so no content passes for a header.
+unpinned() {
+  python3 -I - "$PINS" "$1" <<'PY'
+import hashlib, subprocess, sys
+pins = {tuple(line.split()) for line in sys.argv[1].splitlines()}
+path, skip = None, False
+for line in open(sys.argv[2], "rb"):
+    if line[:1] not in b"+-\\@":
+        skip = False
+        if line.startswith(b"index ") and path:
+            blob = line.split()[1].split(b"..")[1].decode()
+            got = subprocess.run(["git", "cat-file", "blob", blob], stdout=subprocess.PIPE)  # nothing there when the file went away
+            skip = got.returncode == 0 and (path, hashlib.sha256(got.stdout).hexdigest()) in pins
+        elif line.startswith(b"diff --git "):
+            path = next((p for p, _ in pins if line == f"diff --git a/{p} b/{p}\n".encode()), None)
+    if not (skip and line[:1] == b"+" and line[:4] != b"+++ "):
+        sys.stdout.buffer.write(line)
+PY
+}
 added() {
-  git -c core.quotePath=false log -p -m --text --no-color --no-ext-diff --no-textconv --no-renames -U0 --diff-filter=d --format= "$@" > "$TMP/log" || die "git log $* failed"
-  grep -av '^-' "$TMP/log" | text
+  git -c core.quotePath=false log -p -m --text --no-color --no-ext-diff --no-textconv --no-renames --full-index --src-prefix=a/ --dst-prefix=b/ -U0 --diff-filter=d --format= "$@" > "$TMP/log" || die "git log $* failed"
+  unpinned "$TMP/log" > "$TMP/kept" || die "the log cannot be read"
+  grep -av '^-' "$TMP/kept" | text
 }
 
 case "${1:-}" in
@@ -53,8 +101,8 @@ case "${1:-}" in
   --tree)
     need_list
     cd "$(git rev-parse --show-toplevel)" || die "not in a repo"
-    clean "a file" twice git grep --untracked -inaE -f "$TMP/p"
-    clean "the index" twice git grep --cached -inaE -f "$TMP/p"
+    but file; clean "a file" twice git grep --untracked -inaE -f "$TMP/p" -- "${PATHS[@]}"
+    but index; clean "the index" twice git grep --cached -inaE -f "$TMP/p" -- "${PATHS[@]}"
     clean "a file name" names
     clean "the target of a link" links
     exit 0 ;;
@@ -142,6 +190,74 @@ check ok "push that removes a line with a term from a file" push "$(git rev-pars
 echo '*.cfg diff=hide' > .gitattributes && git config diff.hide.textconv true && echo zorblax > a.cfg && git add . && git -c core.hooksPath=/dev/null commit -qm "feat: cfg"
 check refused "push of a term that a textconv filter hides" push "$(git rev-parse HEAD)" "$(git rev-parse HEAD~1)"
 git -c core.hooksPath=/dev/null reset -q --hard HEAD~1
+# the pinned files, with an invented pin in a copy of the check: no setting of the real one can add a pin
+PIN="$TMP/pin"; mkdir -p "$PIN/tests" && cp -R "$ROOT/.githooks" "$PIN/" && git config core.hooksPath "$PIN/.githooks"
+printf 'by zorblax\nlast\n' > "$TMP/zed.js"
+sum="$(python3 -Ic 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' < "$TMP/zed.js")"
+sed "s|^hooks/inbox/noble-ed25519/index.js .*|lib/zed.js $sum'|" "$SELF" > "$PIN/tests/test-public-denylist.sh"
+tree() { bash "$PIN/tests/test-public-denylist.sh" --tree; }
+pushed() { printf 'refs/heads/x %s refs/heads/x %s\n' "$(git rev-parse HEAD)" "$1" | bash "$PIN/.githooks/pre-push" origin url; }
+raw() { git -c core.hooksPath=/dev/null commit -qm "$1"; }
+back() { git -c core.hooksPath=/dev/null reset -q --hard "$1"; }
+P0="$(git rev-parse HEAD)"
+mkdir lib && cp "$TMP/zed.js" lib/zed.js
+check ok "pinned file, untracked" tree
+check refused "the same file without its pin" bash "$SELF" --tree
+echo "by Zorblax" > other
+check refused "term in another file beside the pinned one" tree
+rm other
+cp lib/zed.js lib/copy.js
+check refused "content of the pinned file at another path" tree
+git add lib/copy.js && rm lib/copy.js
+check refused "content of the pinned file at another path, index only" tree
+git rm -qf --cached lib/copy.js
+printf 'by zorblax\nlasT\n' > lib/zed.js
+check refused "pinned file with one byte changed" tree
+git add lib/zed.js && cp "$TMP/zed.js" lib/zed.js
+check refused "one byte changed in the index only" git commit -qm "feat: lib"
+git add lib/zed.js && printf 'by zorblax\nlasT\n' > lib/zed.js
+check refused "one byte changed in the file only" tree
+cp "$TMP/zed.js" lib/zed.js
+check refused "pinned file, message with a term" git commit -qm "feat: lib of zorblax"
+check ok "commit of the pinned file" git commit -qm "feat: lib"
+P1="$(git rev-parse HEAD)"
+check ok "push of the pinned file" pushed "$P0"
+git checkout -q -b beside "$P0" && echo n > n && git add n && git commit -qm "feat: n" && git merge -q -m "merge main" main
+check ok "push of a merge that brings the pinned file" pushed "$(git rev-parse HEAD^1)"
+git checkout -q main && git branch -qD beside
+rm lib/zed.js && ln -s /home/zorblax lib/zed.js && git add lib/zed.js
+check refused "link in place of the pinned file" tree
+raw "feat: link"
+check refused "push of a link in place of the pinned file" pushed "$P1"
+back "$P1"
+printf 'other\nzorblax 2\n' > lib/zed.js && git add lib/zed.js && raw "feat: another version"
+check refused "push of another version of the pinned file" pushed "$P1"
+cp "$TMP/zed.js" lib/zed.js && git add lib/zed.js && git commit -qm "feat: the pinned version again"
+check refused "push with another version that a later commit replaces" pushed "$P1"
+back "$P1"
+git checkout -q -b side && printf 'side\nzorblax 3\n' > lib/zed.js && git add lib/zed.js && raw "feat: side" && git checkout -q main \
+  && echo m > m && git add m && git commit -qm "feat: m" && git -c core.hooksPath=/dev/null merge -q -s ours -m "merge side" side
+check refused "push with another version in a merged branch that the merge drops" pushed "$P1"
+back "$P1" && git branch -qD side
+git mv lib/zed.js lib/copy.js && raw "feat: moved"
+check refused "push of the pinned content at another path" pushed "$P1"
+back "$P1"
+echo "zorblax hidden" > lib/zed.js && git add lib/zed.js && git replace "$(git rev-parse :lib/zed.js)" "$(git hash-object -w "$TMP/zed.js")"
+cp "$TMP/zed.js" lib/zed.js
+check refused "content that a replace ref shows as the pinned one, index" tree
+raw "feat: hidden"
+check refused "content that a replace ref shows as the pinned one, push" pushed "$P1"
+git replace -d "$(git rev-parse HEAD:lib/zed.js)" >/dev/null
+back "$P1"
+mkdir lib/zorblax && echo clean > lib/zorblax/a && git add lib && raw "feat: name"
+check refused "push of a file name with a term beside the pinned file" pushed "$P0"
+back "$P0"
+mkdir -p lib && cp "$TMP/zed.js" lib/zed.js && printf 'x\0by zorblax\n' > lib/zz && git add lib && raw "feat: nul"
+check refused "push of a term after a zero byte in the file next to the pinned one" pushed "$P0"
+back "$P0"
+mkdir -p lib && cp "$TMP/zed.js" lib/zed.js && printf 'diff --git a/lib/zed.js b/lib/zed.js\nby zorblax\n' > lib/zz && git add lib && raw "feat: false header"
+check refused "push of a file whose text imitates the header of the pinned one" pushed "$P0"
+back "$P0" && git config core.hooksPath "$ROOT/.githooks"
 for bad in absent malformed empty; do
   case $bad in malformed) printf 'zorblax\nfoo(bar\n' > "$TMP/$bad" ;; empty) printf '# only\n\n' > "$TMP/$bad" ;; esac
   export COORDINATOR_PUBLIC_DENYLIST="$TMP/$bad"
