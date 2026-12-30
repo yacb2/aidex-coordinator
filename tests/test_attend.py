@@ -55,7 +55,7 @@ class Base(unittest.TestCase):
         (self.tmp / "calls").unlink(missing_ok=True)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = attend.main([json.dumps(asks), *([] if free is None else [json.dumps([{"id": n, "name": n} for n in free])])])
+            code = attend.main([json.dumps(asks), *([] if free is None else [json.dumps([{"id": n, "name": n, "at": 6} for n in free])])])
         calls = self.tmp / "calls"
         return code, json.loads(out.getvalue()) if code == 0 else None, calls.read_text().splitlines() if calls.exists() else []
 
@@ -69,11 +69,11 @@ class Base(unittest.TestCase):
 class Taking(Base):
     def setUp(self):
         super().setUp()
-        self.clients, self.read, self.status = [70], False, "idle"
+        self.clients, self.away, self.status, self.changed = [70], True, "idle", 6
         (self.tmp / "win/detach.sh").write_text(f'echo "detach $*" >> "{self.tmp}/calls"\n[ ! -f "{self.tmp}/refuses" ] || exit 1\n')
-        for p in (mock.patch.object(attend, "is_read", lambda terminal: self.read),
+        for p in (mock.patch.object(attend, "is_away", lambda: self.away),
                   mock.patch.object(attend.window, "look", lambda script, name: {"sessions": [
-                      {"name": name, "window": self.shown, "status": self.status, "clients": self.clients}]})):
+                      {"name": name, "window": self.shown, "status": self.status, "updatedAt": self.changed, "clients": self.clients}]})):
             p.start()
             self.addCleanup(p.stop)
         real = attend.subprocess.run
@@ -120,16 +120,37 @@ class Taking(Base):
         os.utime(lock, (1, 1))
         self.assertEqual(self.taken(), [])
 
+    def test_a_press_while_it_opens_counts(self):
+        real, lock = attend.attach, attend.window.lock_of(NAME)
+
+        def slow(name):
+            out = real(name)
+            lock.write_text("")
+            os.utime(lock, (self.now + 10, self.now + 10))
+            self.now += 30
+            return out
+        with mock.patch.object(attend, "attach", slow):
+            self.assertEqual(self.call(ask(question=200))[2], [NAME])
+        self.assertEqual(self.taken(), [])
+
+    def test_one_that_changed_since_the_list_stays_for_now(self):
+        self.changed = 7
+        self.assertEqual(self.taken(), [])
+        self.changed, self.status = 6, "busy"
+        self.assertEqual(self.taken(), [])
+        self.status = "idle"
+        self.assertEqual(self.taken(), [NAME])
+
     def test_a_press_from_before_it_opened_counts_no_more(self):
         lock = attend.window.lock_of(NAME)
         lock.write_text("")
         os.utime(lock, (self.now - 1, self.now - 1))
         self.assertEqual(self.taken(), [NAME])
 
-    def test_nothing_goes_while_it_may_be_read_or_the_screen_is_locked(self):
-        self.read = True
+    def test_nothing_goes_while_the_owner_is_there_or_the_screen_is_locked(self):
+        self.away = False
         self.assertEqual(self.taken(), [])
-        self.read, self.locked = False, [True]
+        self.away, self.locked = True, [True]
         self.assertEqual(self.taken(), [])
         self.assertEqual(self.taken(), [NAME])
 
@@ -142,21 +163,18 @@ class Taking(Base):
         self.assertEqual(self.taken(), [NAME])
 
     def test_wrong_lists(self):
-        for args in ([], ["[]", "{}"], ["[]", '[{"id": "a"}]'], ["[]", "[]", "[]"]):
+        for args in ([], ["[]", "{}"], ["[]", '[{"id": "a"}]'], ["[]", '[{"id": "a", "name": "a"}]'], ["[]", "[]", "[]"]):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(attend.main(args), 2, args)
 
 
-class Reading(unittest.TestCase):
-    def test_who_is_in_front_and_when_a_key_was_last_pressed(self):
-        for front, idle, read in (("Ghostty", 1, True), ("Ghostty", 599, True), ("Ghostty", 601, False), ("Zed", 1, False), (None, 1, True), ("Ghostty", None, True)):
-            def run(argv, **more):
-                out = {"ioreg": f'"HIDIdleTime" = {idle * 10**9}' if idle else "", "lsappinfo": f'"LSDisplayName"="{front}"' if front else ""}[argv[0]]
-                return mock.Mock(stdout=out)
-            with mock.patch.object(attend.subprocess, "run", run):
-                self.assertEqual(attend.is_read("ghostty"), read, (front, idle))
+class Away(unittest.TestCase):
+    def test_only_a_time_that_was_read_and_is_long_enough(self):
+        for said, away in ((f'"HIDIdleTime" = {600 * 10**9}', True), (f'"HIDIdleTime" = {599 * 10**9}', False), ("", False)):
+            with mock.patch.object(attend.subprocess, "run", return_value=mock.Mock(stdout=said)):
+                self.assertEqual(attend.is_away(), away, said)
         with mock.patch.object(attend.subprocess, "run", side_effect=OSError):
-            self.assertTrue(attend.is_read("ghostty"))
+            self.assertFalse(attend.is_away())
 
 
 class Windows(Base):

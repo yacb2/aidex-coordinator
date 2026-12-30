@@ -644,17 +644,18 @@ export function tags(board: Board, now: number): Record<string, string> {
 }
 
 const FREE_MS = 10 * 60_000
-const REPORTED = ['POSTED', 'DONE', 'UPDATE', 'HANDOFF']
+const REPORTED = ['POSTED', 'DONE', 'UPDATE']
 
 /** The sessions that reported after the owner's last word there, hold nothing of the owner's and have been quiet for a while. */
-export function freeOf(board: Board, now: number): { id: string; name: string }[] {
+export function freeOf(board: Board, now: number): { id: string; name: string; at: number }[] {
   const { groups } = view(board, now)
+  const inDay = new Set((board.day?.items ?? []).flatMap(i => [...i.named, ...(i.session === null ? [] : [i.session])]))
   return board.sessions.flatMap(s => {
     const isFree = s.id !== null && s.status === 'idle' && !board.detached.includes(s.name) && board.sessions.filter(o => o.name === s.name).length === 1
-      && groups[s.name] !== 'needs' && !s.asks.some(a => a.group === 'owner' || a.group === 'maybe')
+      && groups[s.name] !== 'needs' && !inDay.has(s.name) && !s.asks.some(a => a.group === 'owner' || a.group === 'maybe')
       && s.report?.at != null && REPORTED.includes(s.report.event) && s.report.at > (s.ownerAt ?? 0)
       && s.updatedAt !== null && now - s.updatedAt > FREE_MS
-    return isFree ? [{ id: s.id!, name: s.name }] : []
+    return isFree ? [{ id: s.id!, name: s.name, at: s.updatedAt! }] : []
   })
 }
 
@@ -671,7 +672,8 @@ export function asksOf(board: Board): Ask[] {
     if (s.id === null || board.sessions.filter(o => o.name === s.name).length > 1) return []
     const times = Object.values(board.held).filter(h => h.name === s.name && classOf(h.kind) === 'question').map(h => h.at)
     const last = s.asks.find(a => a.group === 'maybe' && a.at !== null && a.at === s.textAt)?.at ?? 0
-    if (last > 0 && last > (board.marks[s.name]?.maybe ?? -1) && last > (s.ownerAt ?? -1) && !isParked(s)) times.push(last)
+    const isReported = s.report?.at != null && last - s.report.at < FREE_MS // the same turn, as far as anybody can tell
+    if (last > 0 && !isReported && last > (board.marks[s.name]?.maybe ?? -1) && last > (s.ownerAt ?? -1) && !isParked(s)) times.push(last)
     const dialog = s.status === 'waiting' ? (s.updatedAt ?? 0) : 0
     if (times.length === 0 && dialog === 0) return []
     const where = isParked(s) ? 'parked' : board.detached.includes(s.name) ? 'none' : 'window'
