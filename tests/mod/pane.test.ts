@@ -449,7 +449,7 @@ test('tab marks go to tags.sh only where it exists', async ($, on) => {
   expect(w.runs.filter(a => a[0] === 'sh')).toHaveLength(0)
 })
 
-test('tab marks are sent once while they do not change', async ($, on) => {
+test('tab marks that do not change are sent again only every two minutes', async ($, on) => {
   const { w, clock } = world(on, 'coordinator', { sweep: busyAndAsking })
   w.who = { ...(w.who as object), tags: '/work/win/tags.sh' }
   await start($, clock)
@@ -462,6 +462,8 @@ test('tab marks are sent once while they do not change', async ($, on) => {
   const count = sent.length
   await clock.advance(30_000)
   expect(w.runs.filter(a => a[0] === 'sh')).toHaveLength(count)
+  await clock.advance(60_000)
+  expect(w.runs.filter(a => a[0] === 'sh')).toHaveLength(count + 1)
 })
 
 test('to-do tools exist only with a todo_command, and call it through panel.py', async ($, on) => {

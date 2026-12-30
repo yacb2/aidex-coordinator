@@ -18,6 +18,7 @@ const DAY_TIMEOUT_MS = 270_000 // above what panel.py gives day.py
 const ATTEND_TIMEOUT_MS = 600_000 // several windows, one after the other
 const STATUS_TIMEOUT_MS = 90_000 // above what panel.py gives status_command
 const LABEL_COLUMNS = 9
+const TAGS_MS = 120_000 // sent again with no change: a window that was closed and opened again has lost its mark
 const NOTICE_TIMEOUT_MS = 120_000 // the bridge is asked for each session
 const KNOWN_ASKED = 60 // of the sessions the pane ever saw, the latest
 const SAID_AT_ONCE = 10
@@ -46,6 +47,7 @@ const saying = new Set<string>()
 let known: Who | null = null
 let asking: Promise<Who | null> | null = null
 let sentTags = '{}'
+let tagsAt = 0
 let isKeepFailed = false
 const running: Record<string, Promise<void> | undefined> = {}
 const isAskedAgain: Record<string, boolean> = {}
@@ -158,8 +160,9 @@ async function redraw($: EngineInterface) {
   if (pane && pane.title !== title) await $.ui.open({ id: PANE, title })
 
   const want = JSON.stringify(tags(b, now))
-  if (!known?.tags || want === '{}' || want === sentTags) return
+  if (!known?.tags || want === '{}' || (want === sentTags && now - tagsAt < TAGS_MS)) return
   sentTags = want
+  tagsAt = now
   try {
     const out = await run($, ['sh', known.tags, want], 15_000)
     if (out.exitCode !== 0) sentTags = '{}'
