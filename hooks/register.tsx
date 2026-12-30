@@ -7,7 +7,7 @@ import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows
 import type { Entry, Going, Kind, Progress, Section } from './pane/board'
 import { clean, linkLabel, webHref, wrapItems } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
-import type { Board, Kept, Status, StatusItem, Who } from '../types'
+import type { Board, Draft, Kept, Status, StatusItem, Who } from '../types'
 
 const PANE = 'waiting'
 const TITLE = 'Waiting on you'
@@ -22,6 +22,7 @@ const TAGS_MS = 120_000 // sent again with no change: a window that was closed a
 const NOTICE_TIMEOUT_MS = 90_000 // above what notice.py gives the bridge
 const KNOWN_ASKED = 60 // of the sessions the pane ever saw, the latest
 const SAID_AT_ONCE = 10
+const DRAFT_MS = 60_000 // attend.py believes what was said in the last three minutes
 const SHOW_MS = 150_000 // a parked session has a minute to come up before its window opens
 const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
 // Keys of the person's theme, so that each reads on a dark and on a light one.
@@ -42,6 +43,10 @@ const kept = atom({ plugin: 'aidex-coordinator', key: 'kept' } as const, null as
 // What reaches nobody by itself, in lines ready to draw: read again every two minutes.
 const unreached = atom({ plugin: 'aidex-coordinator', key: 'unreached' } as const, [] as string[], { shape: 'unreached-1' })
 
+// In the state of the session, so that a reload of the plugin keeps it: the box reads as empty while something covers it.
+const NOTHING: Draft = { isWritten: false, isAside: false }
+const draft = atom({ plugin: 'aidex-coordinator', key: 'draft' } as const, NOTHING, { shape: 'draft-1' })
+
 const saying = new Set<string>()
 
 let known: Who | null = null
@@ -61,6 +66,8 @@ let debt: string | null = null
 let pending: string[] = []
 let nextIsOwner = false
 let isFirstTurn = true
+let isDraftFailed = false
+let drafting: Promise<void> = Promise.resolve()
 
 async function run($: EngineInterface, argv: string[], timeoutMs: number) {
   return $.process.run(argv, { timeoutMs, env: { CLAUDE_PROJECT_DIR: await $.session.root() } })
@@ -118,6 +125,11 @@ function identify($: EngineInterface): Promise<Who | null> {
       if (found === null) return found
       const held = early
       early = []
+      if (found.kind === 'worker' && found.drafts) {
+        const folder = found.drafts
+        void apart($, sayDraft($, folder))
+        $.clock.every(DRAFT_MS, () => void apart($, tick('draft', () => sayDraft($, folder))))
+      }
       if (found.kind !== 'coordinator') return found
       await update($, board, (b: Board) => held.reduce((out, r) => applyReport(out, r.text, found.events, r.at), restore(b, before)))
       await openPane($, found)
@@ -131,6 +143,31 @@ function identify($: EngineInterface): Promise<Who | null> {
       asking = null
     })
   return asking
+}
+
+/** Whether the prompt box of this worker is empty, never what is in it: its window does not go while a text waits there. */
+async function sayDraft($: EngineInterface, folder: string) {
+  try {
+    await drafting
+    const { isWritten, isAside } = await read($, draft)
+    const { text } = await $.prompt.read()
+    await $.fs.write(`${folder}/${await $.session.id()}`, isWritten || isAside || text !== '' ? 'text' : 'empty')
+    isDraftFailed = false
+  } catch (error) {
+    if (!isDraftFailed) $.ui.log(`aidex-coordinator: the window of this session will stay: ${why(error)}`)
+    isDraftFailed = true
+  }
+}
+
+/** One after the other, in the order of what happened in the box; a key that changes nothing writes nothing. */
+function noteDraft($: EngineInterface, change: (d: Draft) => Draft): Promise<void> {
+  const note = drafting.then(async () => {
+    const before = await read($, draft)
+    const now = change(before)
+    if (now.isWritten !== before.isWritten || now.isAside !== before.isAside) await update($, draft, () => now)
+  })
+  drafting = note.catch(() => {})
+  return note
 }
 
 /** Never two runs of the same work at once: one asked for during a run follows it. */
@@ -412,6 +449,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     void identify($)
+    if (e.origin.kind === 'composer') void apart($, noteDraft($, () => NOTHING))
     const isOwner = OWNER_ORIGINS.includes(e.origin.kind) && !e.text.startsWith(PARK_WAKE) && e.command === undefined
     if (e.turnId === undefined) {
       nextIsOwner = isOwner
@@ -427,6 +465,23 @@ export const register: Register = on => {
       if (result.text.trim() !== '') pending = [...pending, result.text]
     }
     return result
+  })
+
+  on('prompt.edit', async ($, e, next) => {
+    const result = await next(e)
+    // Not awaited: the key does not wait for it.
+    void apart($, noteDraft($, d => ({ ...d, isWritten: result.text !== '' })))
+    return result
+  })
+
+  on('prompt.change', async ($, e, next) => {
+    const { kind } = e.origin
+    void apart($, noteDraft($, d => {
+      if (e.text !== '') return { isWritten: true, isAside: d.isAside && (kind !== 'engine' || d.isWritten) } // one put aside comes back so, in an empty box
+      // A text that is sent empties the box too, and prompt.submit says so; else it may have been put aside.
+      return { isWritten: false, isAside: d.isAside || (kind === 'clear' && d.isWritten) }
+    }))
+    return next(e)
   })
 
   on('turn.start', async ($, e, next) => {
@@ -504,6 +559,12 @@ export const register: Register = on => {
         void redraw($).catch(error => $.ui.log(`aidex-coordinator: ${why(error)}`))
       }
     }
+    return next(e)
+  })
+
+  on('command.run', ($, e, next) => {
+    // Not every command that the owner sends is a prompt.
+    if (e.origin.kind === 'composer') void apart($, noteDraft($, () => NOTHING))
     return next(e)
   })
 

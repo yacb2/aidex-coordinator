@@ -85,7 +85,24 @@ class Taking(Base):
         p = mock.patch.object(attend.subprocess, "run", run)
         p.start()
         self.addCleanup(p.stop)
+        self.box()
         self.assertEqual(self.call(ask())[2], [NAME])
+
+    def box(self, said="empty", age=0):
+        file = self.tmp / "config/tmp/coordinator-drafts" / NAME
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(said)
+        os.utime(file, (self.now - age, self.now - age))
+
+    def test_a_text_that_was_not_sent_keeps_the_window_and_so_does_what_nobody_can_tell(self):
+        for said, age in (("text", 0), ("", 0), ("emptyish", 0), ("empty", attend.TOLD + 1), ("empty", -60)):
+            with self.subTest(said, age=age):
+                self.box(said, age)
+                self.assertEqual(self.taken(), [])
+        (self.tmp / "config/tmp/coordinator-drafts" / NAME).unlink()
+        self.assertEqual(self.taken(), [])
+        self.box("empty", attend.TOLD)
+        self.assertEqual(self.taken(), [NAME])
 
     def taken(self):
         return self.call(free=[NAME])[1]["taken"]
@@ -160,6 +177,7 @@ class Taking(Base):
         (self.tmp / "refuses").unlink()
         self.assertEqual(self.taken(), [])
         self.now += attend.RETRY_MOST
+        self.box()
         self.assertEqual(self.taken(), [NAME])
 
     def test_wrong_lists(self):
