@@ -243,6 +243,13 @@ class Siblings(Base):
         self.assertEqual(code, 0, out)
         self.assertIn("related_command was not asked: the name carries no reference", out)
         self.assertEqual(self.open(name="diseño#3 fix")[0], 0)
+
+    def test_the_reference_of_a_name_is_the_first_one_that_can_be_asked_for(self):
+        for name, found in (("AC-12 fix after shop#40", ["AC-12"]), ("review shop#40 for AC-12", ["shop#40"]), ("shop#1 and a/shop#2 for AC-3", ["shop#1", "a/shop#2"]),
+                            ("diseño#3 for AC-12", ["AC-12"]), ("diseño#3 fix", []), ("AC-9 blocks AC-12", ["AC-9"]), ("cleanup", [])):
+            self.assertEqual(ow.references(name), found, name)
+        self.profile(related_command=["true"])
+        self.assertEqual(self.open("--work", "shop#4", name="diseño#3 fix")[0], 0)
         self.refused("is not a reference", "--work", "nonsense", name="cleanup")
 
     def test_without_a_command_the_sessions_that_name_the_work(self):

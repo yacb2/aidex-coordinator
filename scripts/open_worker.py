@@ -129,9 +129,9 @@ def siblings(p, project, name, works, sessions):
 
 
 def references(name):
-    """The changes and tickets that a name carries, as a person writes them."""
-    changes = re.findall(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+", name)
-    return changes or re.findall(r"\b[A-Z][A-Z0-9]*-[0-9]+\b", name)[:1]
+    """The changes of a name, or its ticket, whichever comes first, as a person writes them. What comes after is only mentioned."""
+    found = [m[0] for m in re.finditer(r"(?:\w[\w.-]*/)?\w[\w.-]*#[0-9]+|\b[A-Z][A-Z0-9]*-[0-9]+\b", name) if REFERENCE.fullmatch(m[0])]
+    return [f for f in found if "#" in f] if found and "#" in found[0] else found[:1]
 
 
 def fits(key, args, project):
@@ -167,7 +167,7 @@ def plan(args):
         raise Refused(f"the name of the live session with pid {same['unreadable'][0]} cannot be read now, so it may be this one: try again")
     works = args.work or []
     if p["related_command"] and PLACEHOLDER not in text:  # it may say that this work is somebody else's, whatever the prompt shows
-        if works or any(REFERENCE.fullmatch(r) for r in references(args.name)):
+        if works or references(args.name):
             answer = siblings(p, project, args.name, works, found["sessions"])
             print(f"related_command: {answer}", file=sys.stderr)  # what it could not read is in there
         else:
