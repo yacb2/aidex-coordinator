@@ -44,7 +44,8 @@ Reports, rows on a board and your own earlier status are leads, not facts. In th
   sent is looked for there first;
 - asked why or when something happened, read the logs and records, not your memory.
 A row that these contradict is dropped. What a sweep shows that no report announced (a verdict, a question, a blocker) goes to
-{{owner}}. Sweep all at the start of the day and after a handoff, then only what changed.
+{{owner}}. Sweep all at the start of the day, after a handoff and after your own restart (a report sent meanwhile may be lost: act on what
+the sweep shows of it), then only what changed.
 
 The pane cannot see an answer {{owner}} gives you here: call `set_rows` for that session in the same turn, and also for a row that a
 check shows is out of date. If something else of that session still waits on {{owner}}, the row stays NEEDS_YOU and its line says what.
