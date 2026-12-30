@@ -9,7 +9,9 @@ export const NO = 'No'
 export const YES = 'Yes, this once'
 const FIELDS = ['id', 'session', 'name', 'agent', 'folder', 'key', 'tool', 'input']
 const LONGEST_LABEL = 40
-const ROUNDS = 5_000 // each try at a key with words that look like others costs this much
+// Each try at a key with words that look like others costs a digest of this many bytes, this many times.
+const ROUNDS = 32
+const BLOCK = 1 << 20
 
 export const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('')
 export const unhex = (s: string) => (/^([0-9a-f]{2})+$/.test(s) ? Uint8Array.from(s.match(/../g)!, x => parseInt(x, 16)) : new Uint8Array())
@@ -28,8 +30,13 @@ export async function isSigned(publicKey: string, raw: string, answer: string, m
 
 /** Five words that can be said aloud, made from the public key itself: about 63 bits. */
 export async function wordsOf(publicKey: string): Promise<string> {
-  let h = new TextEncoder().encode(`words ${publicKey}`)
-  for (let i = 0; i < ROUNDS; i++) h = new Uint8Array(await crypto.subtle.digest('SHA-512', h))
+  const block = new Uint8Array(BLOCK)
+  block.set(new TextEncoder().encode(`words ${publicKey}`))
+  let h = new Uint8Array()
+  for (let i = 0; i < ROUNDS; i++) {
+    h = new Uint8Array(await crypto.subtle.digest('SHA-512', block))
+    block.set(h) // at its beginning, so that no try can keep a part of the work of another
+  }
   let n = h.reduce((r, x) => (r << 8n) | BigInt(x), 0n)
   const take = (s: string) => {
     const c = s[Number(n % BigInt(s.length))]!

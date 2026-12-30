@@ -76,7 +76,8 @@ Off unless the profile has `"inbox": true`. Then each permission dialog and each
 coordinator's pane, whole: the session, its folder, the tool and every field. The owner answers it there or in the worker's window; the first answer counts.
 
 - **Buttons only on what can be read.** A request that does not show whole between the edges of the pane has none. A press counts only 1.5 seconds
-  after what is there was drawn there, a request that goes leaves its place empty while another waits below it, and no single key answers. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
+  after what is there was drawn there, a request that goes leaves its place empty for 10
+  seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.
 - **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text
   that was drawn. The worker's module checks it against its own request. A file that another program writes there answers nothing.
@@ -85,7 +86,7 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
 - **A restart of the coordinator, or a new version of this plugin, makes a new key**, and each open worker asks for the words once more. Nothing else can
   change the key that a worker trusts.
 - **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, and more than three requests of
-  one session. A hook of yours that denies has the last word.
+  one session. A hook of yours that denies or blocks has the last word.
 - **When anything fails, the dialog stays in the worker's window**, never a Yes.
 - **What it does not stop:** a worker that changes its own settings or the code of the plugin, a program that types in the owner's terminal, and a text that
   deceives the owner. The reason that a hook gives for asking is not in the request, so it is not drawn.

@@ -6,7 +6,7 @@ const POLL_S = '0.4'
 const BEATS = 5 // polls between two signs that this session still waits
 const NONE = 'None of these'
 const QUESTION =
-  'To answer this session from the coordinator: which five words are on the first line of the pane in the coordinator\'s window? Look only at that first line. One letter that differs means none of these.'
+  'To answer this session from the coordinator: which five words are after "This coordinator:", the first line of the pane in the coordinator\'s window? Scroll it to its top and look only at that line. One letter that differs means none of these.'
 
 // The key whose answers count. Only here: a restart or a reload asks for the words again.
 let trusted = ''
@@ -14,7 +14,7 @@ let isPairDue = false
 let isConnecting = false
 
 /** A dialog that is open here. The engine cuts the wait of one that was refused in this window, not of one that was allowed. */
-type Wait = { tool: string; agent: string; input: Record<string, unknown>; isOver: boolean }
+export type Wait = { tool: string; agent: string; input: Record<string, unknown>; isOver: boolean }
 const waits = new Set<Wait>()
 let left: string[] = [] // files of a wait that was cut: nothing can be removed then
 
@@ -26,10 +26,19 @@ async function publicKey($: EngineInterface, folder: string): Promise<string> {
   return unhex(text).length === 32 ? text : ''
 }
 
+/** Before anything else is awaited: the dialog may be over by then. */
+export function begun(e: Asked): Wait {
+  const input = e.tool_input !== null && typeof e.tool_input === 'object' ? (e.tool_input as Record<string, unknown>) : {}
+  const wait = { tool: e.tool_name, agent: e.agent_id ?? '', input, isOver: false }
+  waits.add(wait)
+  return wait
+}
+export const ended = (wait: Wait) => void waits.delete(wait)
+
 /** The owner's signed answer to this dialog, or null when it ended in the worker's own window, which stays usable all the time. */
-export async function waitForAnswer($: EngineInterface, e: Asked, name: string, folder: string, signal: AbortSignal): Promise<Decision | null> {
-  const input = e.tool_input as Record<string, unknown>
-  if (!input || typeof input !== 'object' || !isTaken(e.tool_name, input) || isConnecting) return null
+export async function waitForAnswer($: EngineInterface, e: Asked, name: string, folder: string, signal: AbortSignal, wait: Wait): Promise<Decision | null> {
+  const { input } = wait
+  if (!isTaken(e.tool_name, input) || isConnecting) return null
   const shown = await publicKey($, folder)
   if (shown === '') return null // no coordinator with an inbox is up
   if (trusted !== shown) isPairDue = true
@@ -38,8 +47,6 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
   const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', folder: e.cwd, key, tool: e.tool_name, input })
   const ask = `${folder}/asks/${id}.json`
   const answer = `${folder}/answers/${id}.json`
-  const wait: Wait = { tool: e.tool_name, agent: e.agent_id ?? '', input, isOver: false }
-  waits.add(wait)
   try {
     for (let n = 0; !signal.aborted && !wait.isOver; n++) {
       if (n % BEATS === 0) await $.fs.write(ask, raw)
@@ -60,7 +67,6 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
     if (signal.aborted) return null // answered in this window: the wait was cut
     throw error
   } finally {
-    waits.delete(wait)
     if (signal.aborted) left.push(ask, answer)
     else for (const file of [ask, answer]) await $.fs.remove(file).catch(() => {})
   }
@@ -106,7 +112,7 @@ export async function connect($: EngineInterface, folder: string, isFree: () => 
   const [a, b] = others as [string, string]
   // The first option is the one that a key typed for something else would choose.
   const options = [NONE, ...(at === 0 ? [real, a, b] : at === 1 ? [a, real, b] : [a, b, real])]
-  if (!isFree()) return // another turn began: after that one
+  if (!isFree() || waits.size > 0) return // a subagent may have a dialog open, or another turn began: after that one
   isPairDue = false
   isConnecting = true
   try {

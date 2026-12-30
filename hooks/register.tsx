@@ -3,9 +3,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { answer, begin, look, placed, publicKeyOf, show as showKey, shownWords, trimmed } from './inbox/coordinator'
+import { answer, begin, look, placed, publicKeyOf, show as showKey, shownWords } from './inbox/coordinator'
 import { draw } from './inbox/request'
-import { allowed, connect, endWaits, waitForAnswer } from './inbox/worker'
+import { allowed, begun, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Going, Kind, Progress, Section } from './pane/board'
 import { clean, linkLabel, webHref, wrapItems } from './pane/text'
@@ -539,20 +539,23 @@ export const register: Register = on => {
 
   // Any failure leaves the dialog where it is, in this window: never a Yes.
   on('classic.PermissionRequest', async ($, e, next) => {
-    let beneath: Awaited<ReturnType<typeof next>> | null = null
+    const wait = begun(e)
     try {
-      const self = await identify($)
-      if (self?.kind === 'worker' && self.inbox) {
-        beneath = await next(e) // a hook that denies stays the last word
-        if (beneath.decision !== undefined) return beneath
+      const beneath = await next(e)
+      if (beneath.decision || beneath.block || beneath.preventContinuation) return beneath // a hook beneath has the last word
+      try {
+        const self = await identify($)
+        if (self?.kind !== 'worker' || !self.inbox) return beneath
         const { name } = await askAgain($) // it may have another name by now
-        const decision = typeof name === 'string' ? await waitForAnswer($, e, name, self.inbox, next.signal) : null
-        if (decision !== null) return { ...beneath, decision }
+        const decision = typeof name === 'string' ? await waitForAnswer($, e, name, self.inbox, next.signal, wait) : null
+        if (decision !== null) return { decision }
+      } catch (error) {
+        $.ui.log(`aidex-coordinator: this dialog is answered here only: ${why(error)}`)
       }
-    } catch (error) {
-      $.ui.log(`aidex-coordinator: this dialog is answered here only: ${why(error)}`)
+      return beneath
+    } finally {
+      ended(wait)
     }
-    return beneath ?? next(e)
   })
 
   on('tool.run', ($, e, next) => {
@@ -892,19 +895,23 @@ export const register: Register = on => {
     // always, on the first line: a worker asks for them when nothing waits any more, and no text of others may stand in for them.
     const asked = known?.inbox ? await read($, requests) : []
     const { offset, bodyRows } = e.props.scroll
+    // Inline, the frame grows with what is under the requests, and they move with no drawing that says so.
     let top = 2
     const inbox = asked.flatMap(({ raw, end }) => {
       const r = draw(raw, publicKeyOf(), e.props.bodyColumns - 3, bodyRows)
       if (r === null) return []
       const from = top
       top += r.lines.length + 2
-      const isWhole = from >= offset && top - 1 <= offset + bodyRows
+      const isWhole = e.props.placement !== 'inline' && from >= offset && top - 1 <= offset + bodyRows
       return [{ ...r, end, options: isWhole && end === '' ? r.options : [] }]
     })
     if (known?.inbox) placed(e.surface, JSON.stringify([offset, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines.length, r.options])]), now)
     const settle = async (r: (typeof inbox)[number], option: string) => {
       if (!(await answer($, known!.inbox!, e.surface, r.id, r.raw, option))) $.ui.toast('The pane had just changed: look at it and press again.')
-      else await update($, requests, all => trimmed(all.map(a => (a.raw === r.raw ? { ...a, end: `You answered: ${option}` } : a))))
+      else {
+        const at = await $.clock.now()
+        await update($, requests, all => all.map(a => (a.raw === r.raw ? { ...a, end: `You answered: ${option}`, endedAt: at } : a)))
+      }
     }
     const inboxRows = known?.inbox && (
       <Box flexDirection="column">
@@ -925,7 +932,7 @@ export const register: Register = on => {
               </Box>
             ) : (
               <Text color="warning" wrap="truncate-end">
-                {r.end !== '' ? ' ' : r.key === publicKeyOf() ? 'Not whole here: scroll, or answer it in its window.' : 'Not connected: answer it in its window.'}
+                {r.end !== '' ? ' ' : r.key === publicKeyOf() ? 'No buttons here: scroll it whole into a pane beside the chat, or answer it in its window.' : 'Not connected: answer it in its window.'}
               </Text>
             )}
           </Box>

@@ -120,8 +120,68 @@ test('a request that goes leaves its place, and the one below does not move', as
   await pass(clock, 2000)
   expect((await screen($)).text).not.toContain('rm y')
   delete w.files[file(B)]
-  await pass(clock, 2000)
+  await pass(clock, 9000)
+  expect((await screen($)).text).toContain('Withdrawn')
+  await pass(clock, 3000)
   expect((await screen($)).text).not.toContain('Withdrawn')
+})
+
+test('a full list takes no new request, and moves none', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  const id = (n: number) => n.toString(16).padStart(32, '0')
+  const session = (n: number) => `${n.toString(16).padStart(8, '0')}-2222-4333-8444-555555555555`
+  const put = (n: number) => { w.files[file(id(n))] = raw(key, { id: id(n), session: session(n), input: { command: `echo ${n}.` } }) }
+  put(1)
+  await pass(clock)
+  for (let n = 2; n <= 20; n++) put(n)
+  await pass(clock)
+  const row = async () => (await screen($)).text.split('\n').indexOf('| command: echo 20.')
+  const before = await row()
+  expect(before).toBeGreaterThan(-1)
+  delete w.files[file(id(1))]
+  put(21)
+  await pass(clock, 3000)
+  const { text } = await screen($)
+  expect(text).not.toContain('echo 21.')
+  expect(text).toContain('Withdrawn')
+  expect(text.split('\n').filter(l => l.startsWith('| command')).length).toBe(19)
+})
+
+test('a new request goes under the place of the last one that has just gone', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  delete w.files[file()]
+  await pass(clock)
+  w.files[file(B)] = raw(key, { id: B, name: 'AC-99' })
+  await pass(clock)
+  const { text } = await screen($)
+  expect(text.indexOf('Withdrawn')).toBeGreaterThan(-1)
+  expect(text.indexOf('AC-99')).toBeGreaterThan(text.indexOf('Withdrawn'))
+})
+
+test('a pane that moves by itself, over the prompt, has no buttons', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'inline' } })
+  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('inbox:'))).toEqual([])
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join()).toContain('No buttons here')
+  await ui.unmount()
+})
+
+test('after the computer slept a request that still waits is not taken for gone', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  w.times[file()] = clock.now()
+  w.listWaits = [60_000]
+  await pass(clock, 62_500)
+  delete w.times[file()] // its worker writes it again
+  await pass(clock, 8000)
+  const { text } = await screen($)
+  expect(text).toContain('git push')
+  expect(text).not.toContain('Withdrawn')
 })
 
 test('while an answer is written no other press counts', async ($, on) => {
@@ -136,8 +196,9 @@ test('while an answer is written no other press counts', async ($, on) => {
   const first = s.ui.press({ key: `inbox:${ID}:${YES}` })
   await pass(clock, 1000)
   const second = s.ui.press({ key: `inbox:${B}:${YES}` })
-  await pass(clock, 4000)
-  await Promise.all([first, second])
+  let isDone = false
+  void Promise.all([first, second]).then(() => (isDone = true))
+  await until(clock, () => isDone)
   expect([signed(w, ID), signed(w, B)]).toEqual([true, false])
   expect((await screen($)).text).toContain(`You answered: ${YES}`)
 })
@@ -310,6 +371,39 @@ test('a hook beneath that denies has the last word, and nothing is asked in the 
   await pass(clock)
   expect(got).toEqual({ decision: { behavior: 'deny', message: 'no' } })
   expect(w.writes.slice(before).filter(x => x.path.startsWith(F))).toEqual([])
+})
+
+test('a hook beneath that blocks with no decision has the last word too', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const before = w.writes.length
+  w.beneath = { block: 'policy' }
+  let got: unknown = null
+  void dialog($).then(d => (got = d))
+  await pass(clock)
+  expect(got).toEqual({ block: 'policy' })
+  expect(w.writes.slice(before).filter(x => x.path.startsWith(F))).toEqual([])
+})
+
+test('a dialog that was allowed before the pane heard of it is never asked there', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  w.whoWaits = 2000
+  void dialog($)
+  await pass(clock)
+  await $.tool.run({ tool: 'Bash', command: 'git push' } as never)
+  const before = w.writes.length
+  await pass(clock, 5000)
+  expect(w.writes.slice(before).filter(x => x.path.startsWith(`${F}/asks/`))).toEqual([])
+})
+
+test('the words are not asked while a subagent has a dialog open', async ($, on) => {
+  const { w, clock } = world(on, 'worker', { who: who('worker'), files: { [`${F}/public`]: await publicOf(newKey()) } })
+  await start($, clock)
+  void dialog($, { agent_id: 'a1', agent_type: 'Explore' })
+  await pass(clock)
+  expect(JSON.parse(lastAsk(w).text).agent).toBe('Explore')
+  await endTurn($, clock)
+  for (let i = 0; i < 400; i++) await clock.settle()
+  expect(w.asked).toEqual([])
 })
 
 test('the words are not asked over a turn that began meanwhile, but after it', async ($, on) => {

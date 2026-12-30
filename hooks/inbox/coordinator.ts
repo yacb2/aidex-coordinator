@@ -4,6 +4,8 @@ import type { Asked } from '../../types'
 import { draw, newKey, publicOf, sign, wordsOf } from './request'
 
 const STALE_MS = 10_000 // a worker writes its request again every two seconds while it waits
+const PLACE_MS = 10_000 // an empty place at the end stays this long, so that a new request does not take it at once
+const JUMP_MS = 5_000 // between two looks: the computer slept, and the files of the workers look old for a moment
 const GONE_MS = 600_000 // a file that nobody took away
 const SETTLE_MS = 1_500 // a press sooner after a drawing with other places was meant for what was there before
 const MOST = 20
@@ -15,6 +17,8 @@ let key: Uint8Array | null = null
 let publicKey = ''
 let words = ''
 let isSigning = false
+let lookedAt = 0
+let awakeAt = 0
 const over = new Set<string>() // answered or gone: an id never comes back with another text
 const places = new Map<string, { layout: string; at: number }>() // by surface
 
@@ -35,9 +39,10 @@ export async function show($: EngineInterface, folder: string) {
 
 const headOf = (raw: string) => JSON.parse(raw) as { id: string; session: string }
 
-/** What is over at the end goes; above one that still waits it keeps its place, so that no request ever moves under the pointer. */
-export function trimmed(all: Asked[]): Asked[] {
-  const last = all.findLastIndex(a => a.end === '')
+/** What is over at the end goes after a while; above one that still waits it keeps its place, so that no request ever moves under the
+ *  pointer. Nothing else takes a place away, not even a list that is full. */
+function trimmed(all: Asked[], now: number): Asked[] {
+  const last = all.findLastIndex(a => a.end === '' || now - a.endedAt < PLACE_MS)
   return all.length > last + 1 ? all.slice(0, last + 1) : all
 }
 
@@ -45,26 +50,33 @@ export function trimmed(all: Asked[]): Asked[] {
 export async function look($: EngineInterface, folder: string, before: Asked[]): Promise<Asked[]> {
   if (key === null) return before
   const now = await $.clock.now()
-  const files = (await $.fs.list(`${folder}/asks`).catch(() => [])).filter(f => f.kind === 'file' && /^[0-9a-f]{32}\.json$/.test(f.name))
-  for (const f of files) if (now - f.mtimeMs > GONE_MS) await $.fs.remove(`${folder}/asks/${f.name}`).catch(() => {})
-  const waiting = files.filter(f => f.size <= MOST_BYTES && now - f.mtimeMs < STALE_MS).sort((a, b) => a.mtimeMs - b.mtimeMs).map(f => f.name.slice(0, 32))
+  if (now - lookedAt > JUMP_MS) awakeAt = now
+  lookedAt = now
+  const listed = await $.fs.list(`${folder}/asks`).catch(() => null)
+  if (listed === null && before.length > 0) return before
+  const files = (listed ?? []).filter(f => f.kind === 'file' && /^[0-9a-f]{32}\.json$/.test(f.name))
+  const old = files.filter(f => Math.abs(now - f.mtimeMs) > GONE_MS).map(f => `asks/${f.name}`)
+  for (const f of await $.fs.list(`${folder}/answers`).catch(() => [])) if (Math.abs(now - f.mtimeMs) > GONE_MS) old.push(`answers/${f.name}`)
+  for (const name of old) await $.fs.remove(`${folder}/${name}`).catch(() => {})
+  const isJudged = now - awakeAt >= JUMP_MS
+  const here = new Set(files.map(f => f.name.slice(0, 32)))
+  const waiting = files.filter(f => f.size <= MOST_BYTES && Math.abs(now - f.mtimeMs) < STALE_MS).sort((a, b) => a.mtimeMs - b.mtimeMs).map(f => f.name.slice(0, 32))
   let all = before.map(a => {
     const { id } = headOf(a.raw)
-    if (a.end !== '' || waiting.includes(id)) return a
+    if (a.end !== '' || waiting.includes(id) || (!isJudged && here.has(id))) return a
     over.add(id)
-    return { ...a, end: 'Withdrawn, or answered in its window.' }
+    return { ...a, end: 'Withdrawn, or answered in its window.', endedAt: now }
   })
   const known = new Set(all.map(a => headOf(a.raw).id))
   for (const id of waiting) {
     if (known.has(id) || over.has(id)) continue
-    if (all.length >= MOST) all = all.filter(a => a.end === '')
     if (all.length >= MOST) break
     const raw = await $.fs.read(`${folder}/asks/${id}.json`).catch(() => '')
     if (draw(raw, publicKey, 80, MOST)?.id !== id) continue
     const { session } = headOf(raw)
-    if (all.filter(a => a.end === '' && headOf(a.raw).session === session).length < MOST_OF_ONE) all.push({ raw, end: '' })
+    if (all.filter(a => a.end === '' && headOf(a.raw).session === session).length < MOST_OF_ONE) all.push({ raw, end: '', endedAt: 0 })
   }
-  all = trimmed(all)
+  all = trimmed(all, now)
   return all.length === before.length && all.every((a, i) => a.raw === before[i]!.raw && a.end === before[i]!.end) ? before : all
 }
 

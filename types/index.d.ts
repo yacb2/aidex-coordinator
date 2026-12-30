@@ -1,8 +1,8 @@
 /** What a worker knows of its prompt box: a text is written there, and one was put aside (ctrl+s) and is still out of it. */
 export type Draft = { isWritten: boolean; isAside: boolean }
 
-/** A request of a worker, as its text, and how it ended: '' while it waits. */
-export type Asked = { raw: string; end: string }
+/** A request of a worker, as its text, and how and when it ended: '' while it waits. */
+export type Asked = { raw: string; end: string; endedAt: number }
 
 export type Who = {
   kind: 'coordinator' | 'worker' | 'named' | 'none'

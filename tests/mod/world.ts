@@ -53,6 +53,8 @@ export type World = {
   times: Record<string, number>
   /** Milliseconds that each write takes, and what a hook beneath the mod says of a dialog. */
   writeWaits: number
+  /** Milliseconds that each next list of a folder takes. */
+  listWaits: number[]
   beneath: unknown
   /** The questions opened in this window, and the answer to each: its text, or a choice among the options. */
   asked: { question: string; options: string[] }[]
@@ -84,7 +86,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
     todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, dropsOwner: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
-    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, beneath: {}, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
+    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, listWaits: [], beneath: {}, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
   const clock = mock.clock(on, { now: NOW })
@@ -159,6 +161,8 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
   on('tool.run', { tool: 'Bash' }, () => ({ result: '' }) as never)
   on('classic.PermissionRequest', () => w.beneath as never)
   on('fs.list', async (_, e) => {
+    const waits = w.listWaits.shift() ?? 0
+    if (waits > 0) await clock.sleep(waits)
     const names = Object.keys(w.files).filter(p => p.startsWith(`${e.path}/`))
     const now = await clock.now()
     return { value: names.map(p => ({ name: p.slice(e.path!.length + 1), kind: 'file', size: w.files[p]!.length, mtimeMs: w.times[p] ?? now, isLink: false })) } as never
