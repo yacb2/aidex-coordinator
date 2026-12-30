@@ -5,8 +5,9 @@ open_worker.py --template    where the template of the first prompt is
 Opens a worker from a first prompt written on the steps of skills/open/worker-prompt.md, or of worker-prompt.md in the project's own
 folder of texts. A worker in a folder with no profile gets this project's, by a variable. Refuses, opening nothing: a first line
 that is not the name, a step missing, empty or as in the template, a name in use, {{SIBLINGS}} with no reference to look for.
-{{SIBLINGS}} becomes the output of the profile's related_command, or the sessions that name the same work. The settings file comes from the name, the
---work references or the folder, by launch_settings. With no window_commands in the profile it prints the command for the owner to type.
+The profile's related_command is asked whenever there is a reference, and refuses with any exit but 0. {{SIBLINGS}} becomes its output, or the
+sessions that name the same work. The settings file comes from the name, the --work references or the folder, by launch_settings. With no
+window_commands in the profile it prints the command for the owner to type.
 Without --folder it opens in the project's folder: from a git worktree, in its main checkout.
 It says `opened` once the session is up, not when the window is.
 """
@@ -164,8 +165,14 @@ def plan(args):
         raise Refused(f"a session is already called {args.name!r}: reach that one, or choose another name")
     if same["unreadable"]:
         raise Refused(f"the name of the live session with pid {same['unreadable'][0]} cannot be read now, so it may be this one: try again")
+    works = args.work or []
+    if p["related_command"] and PLACEHOLDER not in text:  # it may say that this work is somebody else's, whatever the prompt shows
+        if works or references(args.name):
+            siblings(p, project, args.name, works, found["sessions"])
+        else:
+            print("related_command was not asked: the name carries no reference, and there is no --work", file=sys.stderr)
     if PLACEHOLDER in text:
-        lines = siblings(p, project, args.name, args.work or [], found["sessions"]).split("\n")
+        lines = siblings(p, project, args.name, works, found["sessions"]).split("\n")
         text = text.replace(PLACEHOLDER, "\n".join("> " + line for line in lines))  # titles that others wrote: quoted, never a step
     text = text.replace("\t", "    ")
     if CONTROL.search(text):  # a window command may type the prompt in a terminal, where a control character is a key

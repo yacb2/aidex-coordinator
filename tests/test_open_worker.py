@@ -227,6 +227,21 @@ class Siblings(Base):
         self.profile(related_command=["/nowhere/related"])
         self.refused("related_command failed", text=self.text)
 
+    def test_the_related_command_refuses_a_prompt_without_the_line_too(self):
+        self.profile(related_command=["sh", "-c", "echo another computer has $1; exit 1", "x"])
+        self.refused("another computer has AC-12", text=prompt())
+        self.refused("another computer has shop#4", "--work", "shop#4", text=prompt())
+        self.profile(related_command=["sh", "-c", "echo found $1", "x"])
+        code, argv, out = self.open(text=prompt())
+        self.assertEqual((code, argv[-1], out), (0, prompt().strip(), f"opened: {NAME}\n"))
+
+    def test_with_no_reference_there_is_nothing_to_ask_and_it_is_said(self):
+        self.profile(related_command=["sh", "-c", "exit 1"])
+        code, _, out = self.open(name="cleanup")
+        self.assertEqual(code, 0, out)
+        self.assertIn("related_command was not asked: the name carries no reference", out)
+        self.refused("is not a reference", "--work", "nonsense", name="cleanup")
+
     def test_without_a_command_the_sessions_that_name_the_work(self):
         self.sessions = [session("review shop#40 for AC-12", "parked"), session("AC-120 x"), session("notes")]
         self.assertEqual(self.body(), "- review shop#40 for AC-12 (parked)\nOnly the sessions under the project roots were looked at, not changes nor tickets.")
