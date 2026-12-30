@@ -122,6 +122,18 @@ class Who(Base):
         self.assertEqual(self.call("who", "c")["tags"], str(self.project / "win/tags.sh"))
 
 
+class Inbox(Base):
+    def test_it_is_off_unless_the_profile_says_true(self):
+        self.session(11, "c", "coordinator")
+        self.assertEqual(self.call("who", "c")["inbox"], "")
+        self.profile(inbox=False)
+        self.assertEqual(self.call("who", "c")["inbox"], "")
+        self.profile(inbox=True)
+        self.assertTrue(self.call("who", "c")["inbox"].endswith("/tmp/coordinator-inbox"))
+        self.profile(inbox="yes")
+        self.assertEqual(self.call("who", "c")["kind"], "none")
+
+
 class WhichCoordinator(Base):
     """Two projects of one account may use the same coordinator name."""
 

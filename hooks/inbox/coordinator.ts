@@ -1,0 +1,92 @@
+import type { EngineInterface } from 'claude-code'
+
+import type { Asked } from '../../types'
+import { draw, newKey, publicOf, sign, wordsOf } from './request'
+
+const STALE_MS = 10_000 // a worker writes its request again every two seconds while it waits
+const GONE_MS = 600_000 // a file that nobody took away
+const SETTLE_MS = 1_500 // a press sooner after a drawing with other places was meant for what was there before
+const MOST = 20
+const MOST_OF_ONE = 3
+const MOST_BYTES = 64_000
+
+// The private key: only here, in no file and no state. A restart or a new version makes another one.
+let key: Uint8Array | null = null
+let publicKey = ''
+let words = ''
+let isSigning = false
+const over = new Set<string>() // answered or gone: an id never comes back with another text
+const places = new Map<string, { layout: string; at: number }>() // by surface
+
+export const publicKeyOf = () => publicKey
+export const shownWords = () => words
+
+export async function begin() {
+  key = newKey()
+  publicKey = await publicOf(key)
+  words = await wordsOf(publicKey)
+}
+
+/** Where the workers read the public key. Only the coordinator that they report to writes it: after a handoff the one before is still up. */
+export async function show($: EngineInterface, folder: string) {
+  if (key === null || (await $.fs.read(`${folder}/public`).catch(() => '')) === publicKey) return
+  await $.fs.write(`${folder}/public`, publicKey)
+}
+
+const headOf = (raw: string) => JSON.parse(raw) as { id: string; session: string }
+
+/** What is over at the end goes; above one that still waits it keeps its place, so that no request ever moves under the pointer. */
+export function trimmed(all: Asked[]): Asked[] {
+  const last = all.findLastIndex(a => a.end === '')
+  return all.length > last + 1 ? all.slice(0, last + 1) : all
+}
+
+/** The requests, each as it was first read, in the order they came; `before` itself when nothing changed. */
+export async function look($: EngineInterface, folder: string, before: Asked[]): Promise<Asked[]> {
+  if (key === null) return before
+  const now = await $.clock.now()
+  const files = (await $.fs.list(`${folder}/asks`).catch(() => [])).filter(f => f.kind === 'file' && /^[0-9a-f]{32}\.json$/.test(f.name))
+  for (const f of files) if (now - f.mtimeMs > GONE_MS) await $.fs.remove(`${folder}/asks/${f.name}`).catch(() => {})
+  const waiting = files.filter(f => f.size <= MOST_BYTES && now - f.mtimeMs < STALE_MS).sort((a, b) => a.mtimeMs - b.mtimeMs).map(f => f.name.slice(0, 32))
+  let all = before.map(a => {
+    const { id } = headOf(a.raw)
+    if (a.end !== '' || waiting.includes(id)) return a
+    over.add(id)
+    return { ...a, end: 'Withdrawn, or answered in its window.' }
+  })
+  const known = new Set(all.map(a => headOf(a.raw).id))
+  for (const id of waiting) {
+    if (known.has(id) || over.has(id)) continue
+    if (all.length >= MOST) all = all.filter(a => a.end === '')
+    if (all.length >= MOST) break
+    const raw = await $.fs.read(`${folder}/asks/${id}.json`).catch(() => '')
+    if (draw(raw, publicKey, 80, MOST)?.id !== id) continue
+    const { session } = headOf(raw)
+    if (all.filter(a => a.end === '' && headOf(a.raw).session === session).length < MOST_OF_ONE) all.push({ raw, end: '' })
+  }
+  all = trimmed(all)
+  return all.length === before.length && all.every((a, i) => a.raw === before[i]!.raw && a.end === before[i]!.end) ? before : all
+}
+
+/** Each drawing says what is in which place; the lock of a press starts anew when that changed. */
+export function placed(surface: string, layout: string, now: number) {
+  if (places.get(surface)?.layout !== layout) places.set(surface, { layout, at: now })
+}
+
+/** Signs the text that was drawn over the button. False: the places had just changed, or another answer is on its way, or this one is over. */
+export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string): Promise<boolean> {
+  const at = places.get(surface)?.at
+  if (key === null || isSigning || over.has(id) || at === undefined) return false
+  isSigning = true
+  try {
+    if ((await $.clock.now()) - at < SETTLE_MS || places.get(surface)?.at !== at || over.has(id)) return false
+    over.add(id)
+    await $.fs.write(`${folder}/answers/${id}.json`, JSON.stringify({ answer: option, mark: await sign(key, raw, option) }))
+    return true
+  } catch (error) {
+    over.delete(id)
+    throw error
+  } finally {
+    isSigning = false
+  }
+}

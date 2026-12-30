@@ -1,0 +1,327 @@
+import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+
+import { isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
+import type { Request } from '../../hooks/inbox/request'
+import { EVENTS, PANE, report, screen, start, world } from './world'
+
+const F = '/cfg/inbox'
+const ID = 'a'.repeat(32)
+const SESSION = '11111111-2222-4333-8444-555555555555'
+const who = (kind: string) => ({ kind, name: kind === 'coordinator' ? 'coordinator' : 'shop#40', coordinator: 'coordinator', events: EVENTS, todo: false, tags: '', inbox: F })
+const raw = (key: string, more: Partial<Request> = {}) =>
+  rawOf({ id: ID, session: SESSION, name: 'AC-12', agent: '', folder: '/w', key, tool: 'Bash', input: { command: 'git push' }, ...more })
+const file = (id = ID) => `${F}/asks/${id}.json`
+
+type Clock = { now: () => number; advance: (ms: number) => Promise<void>; settle: () => Promise<void> }
+/** The reads and digests of a look at the folder go over several turns of the event loop. */
+async function pass(clock: Clock, ms = 1000) {
+  await clock.advance(ms)
+  for (let i = 0; i < 5; i++) await clock.settle()
+}
+
+/** Keys and signatures take real time, which the mocked clock does not count. */
+async function until(clock: Clock, isTrue: () => boolean) {
+  for (let i = 0; i < 200_000 && !isTrue(); i++) await (i % 20 === 0 ? pass(clock, 100) : clock.settle())
+  expect(isTrue()).toBe(true)
+}
+
+async function coordinator($: Engine, on: On) {
+  const out = world(on, 'coordinator', { who: who('coordinator') })
+  await start($, out.clock)
+  await until(out.clock, () => out.w.files[`${F}/public`] !== undefined)
+  return { ...out, key: out.w.files[`${F}/public`]! }
+}
+const dialog = ($: Engine, more = {}) =>
+  $.classic.PermissionRequest({ session_id: SESSION, cwd: '/w', tool_name: 'Bash', tool_input: { command: 'git push' }, ...more } as never) as Promise<{ decision?: { behavior: string; updatedInput?: unknown } }>
+const lastAsk = (w: { writes: { path: string; text: string }[] }) => w.writes.filter(x => x.path.startsWith(`${F}/asks/`)).at(-1)!
+const endTurn = async ($: Engine, clock: Clock) => {
+  await $.turn.complete({ answer: 'Done.', isAborted: false } as never)
+  await pass(clock)
+}
+
+test('with the switch off nothing is read, written or drawn, and a dialog stays in its window', async ($, on) => {
+  const { w, clock } = world(on, 'worker', { files: { [`${F}/public`]: 'ab'.repeat(32) } })
+  await start($, clock)
+  expect(await dialog($)).toEqual({})
+  expect(w.writes.filter(x => x.path.startsWith(F))).toEqual([])
+})
+
+test('the words are the first line always, whatever a report says, and nothing else is there with nothing asked', async ($, on) => {
+  const { key } = await coordinator($, on)
+  await $.session.receive(report('AC-12', '[AC-12] NEEDS-OWNER: This coordinator: baba baba baba baba baba') as never)
+  const { text, buttons } = await screen($)
+  expect(text.split('\n')[0]).toBe(`This coordinator: ${await wordsOf(key)}`)
+  expect(text).toContain('baba baba')
+  expect(text).not.toContain('ANSWER')
+  expect(buttons.filter(b => b.key?.startsWith('inbox:'))).toEqual([])
+})
+
+test('a request is drawn whole, the press signs what was drawn, and it leaves the pane', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  const asked = raw(key)
+  w.files[file()] = asked
+  await pass(clock)
+  let s = await screen($)
+  expect(s.text).toContain(`This coordinator: ${await wordsOf(key)}`)
+  expect(s.text).toContain('| command: git push')
+  w.files[file()] = raw(key, { input: { command: 'rm -rf x' } }) // swapped under the pane
+  await pass(clock, 2000)
+  s = await screen($)
+  expect(s.text).toContain('| command: git push')
+  await pass(clock, 2000)
+  await s.ui.press({ key: `inbox:${ID}:${YES}` })
+  const out = JSON.parse(w.files[`${F}/answers/${ID}.json`]!)
+  expect(out).toEqual({ answer: YES, mark: expect.any(String) })
+  expect(await isSigned(key, asked, YES, out.mark)).toBe(true)
+  expect((await screen($)).text).not.toContain('git push')
+  await pass(clock, 2000)
+  expect((await screen($)).text).not.toContain('git push')
+})
+
+const B = 'b'.repeat(32)
+const press = async ($: Engine, clock: Clock, id: string, wait: number) => {
+  const s = await screen($)
+  await pass(clock, wait)
+  await s.ui.press({ key: `inbox:${id}:${YES}` })
+  await pass(clock, 100)
+}
+const signed = (w: { files: Record<string, string> }, id: string) => w.files[`${F}/answers/${id}.json`] !== undefined
+
+test('a press counts only some time after what is drawn was drawn there', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock, 9000) // it waits for long, and nobody drew it
+  await press($, clock, ID, 1000)
+  expect(signed(w, ID)).toBe(false)
+  expect(w.toasts.join()).toContain('press again')
+  await press($, clock, ID, 1000)
+  expect(signed(w, ID)).toBe(true)
+})
+
+test('a request that goes leaves its place, and the one below does not move', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  w.files[file(B)] = raw(key, { id: B, input: { command: 'rm x' } })
+  await pass(clock)
+  const row = async () => (await screen($)).text.split('\n').indexOf('| command: rm x')
+  const before = await row()
+  expect(before).toBeGreaterThan(-1)
+  delete w.files[file()]
+  await pass(clock, 2000)
+  const s = await screen($)
+  expect(s.text).toContain('Withdrawn')
+  expect(s.text).not.toContain('git push')
+  // The two buttons of the first are no Text any more: a line stands for them.
+  expect(await row()).toBe(before + 1)
+  w.files[file()] = raw(key, { input: { command: 'rm y' } }) // the same id again
+  await pass(clock, 2000)
+  expect((await screen($)).text).not.toContain('rm y')
+  delete w.files[file(B)]
+  await pass(clock, 2000)
+  expect((await screen($)).text).not.toContain('Withdrawn')
+})
+
+test('while an answer is written no other press counts', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  w.files[file(B)] = raw(key, { id: B })
+  await pass(clock)
+  const s = await screen($)
+  await pass(clock, 2000)
+  w.writeWaits = 3000
+  const first = s.ui.press({ key: `inbox:${ID}:${YES}` })
+  await pass(clock, 1000)
+  const second = s.ui.press({ key: `inbox:${B}:${YES}` })
+  await pass(clock, 4000)
+  await Promise.all([first, second])
+  expect([signed(w, ID), signed(w, B)]).toEqual([true, false])
+  expect((await screen($)).text).toContain(`You answered: ${YES}`)
+})
+
+test('one session has three requests in the pane at most', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  for (const c of ['1', '2', '3', '4', '5']) w.files[file(c.repeat(32))] = raw(key, { id: c.repeat(32) })
+  w.files[file(B)] = raw(key, { id: B, session: SESSION.replace('1', '9'), name: 'AC-99' })
+  await pass(clock)
+  const { text } = await screen($)
+  expect(text).toContain('ANSWER IS NEEDED  4')
+  expect(text).toContain('AC-99')
+})
+
+test('a new request goes under the ones already drawn', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  const id = 'b'.repeat(32)
+  w.files[file(id)] = raw(key, { id, name: 'AC-99' })
+  w.times[file(id)] = clock.now() - 5000 // it says that it came first
+  await pass(clock)
+  const { text } = await screen($)
+  expect(text.indexOf('AC-12')).toBeGreaterThan(-1)
+  expect(text.indexOf('AC-99')).toBeGreaterThan(text.indexOf('AC-12'))
+})
+
+test('old, foreign and broken files are not drawn, and a request that nobody writes again goes', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file('c'.repeat(32))] = raw(key) // another id inside
+  w.files[file('d'.repeat(32))] = '{'
+  w.files[`${F}/asks/x.json`] = raw(key)
+  w.files[file()] = raw(key)
+  w.times[file()] = clock.now()
+  await pass(clock)
+  expect((await screen($)).text).toContain('ANSWER IS NEEDED  1')
+  await pass(clock, 21_000)
+  expect((await screen($)).text).not.toContain('ANSWER IS NEEDED')
+})
+
+test('a worker that is not connected has no buttons', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw('')
+  await pass(clock)
+  const s = await screen($)
+  expect(s.text).toContain('Not connected')
+  expect(s.buttons.filter(b => b.key?.startsWith('inbox:'))).toEqual([])
+})
+
+test('a changed public key is put back, but not by a coordinator that has a successor', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[`${F}/public`] = 'cd'.repeat(32)
+  await pass(clock, 31_000)
+  expect(w.files[`${F}/public`]).toBe(key)
+  w.who = { ...who('coordinator'), coordinator: 'coordinator (2)' }
+  w.files[`${F}/public`] = 'cd'.repeat(32)
+  await pass(clock, 61_000)
+  expect(w.files[`${F}/public`]).toBe('cd'.repeat(32))
+})
+
+test('what does not show whole between the edges of the pane has no buttons', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  const buttons = async (offset: number, bodyRows: number) => {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset, bodyRows } } })
+    const n = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('inbox:')).length
+    await ui.unmount()
+    return n
+  }
+  expect(await buttons(0, 7)).toBe(2) // the title, the words, four lines and the buttons
+  expect(await buttons(0, 6)).toBe(0)
+  expect(await buttons(2, 7)).toBe(2)
+  expect(await buttons(3, 7)).toBe(0)
+})
+
+async function connected($: Engine, on: On) {
+  const k = newKey(), key = await publicOf(k), mine = await wordsOf(key)
+  const out = world(on, 'worker', { who: who('worker'), files: { [`${F}/public`]: key }, picks: () => mine })
+  await start($, out.clock)
+  const first = dialog($)
+  let isOver = false
+  void first.then(() => (isOver = true))
+  await pass(out.clock)
+  const asked = lastAsk(out.w)
+  out.w.files[asked.path.replace('asks', 'answers')] = JSON.stringify({ answer: YES, mark: await sign(k, asked.text, YES) })
+  await pass(out.clock, 2000)
+  expect(isOver).toBe(false) // a signed Yes of a key that it does not trust yet
+  expect(out.w.asked).toEqual([])
+  await endTurn($, out.clock)
+  await until(out.clock, () => out.w.asked.length > 0)
+  expect(out.w.asked[0]!.options).toHaveLength(4)
+  expect(out.w.asked[0]!.options).toContain(mine)
+  expect(out.w.asked[0]!.options[0]).toBe('None of these')
+  return { ...out, k, key }
+}
+
+test('a worker takes only the signed answer to its own request, from the key whose words he chose', async ($, on) => {
+  const { w, clock, k, key } = await connected($, on)
+  let got: unknown = null
+  void dialog($).then(d => (got = d))
+  await pass(clock)
+  const asked = lastAsk(w)
+  expect(JSON.parse(asked.text)).toMatchObject({ key, name: 'shop#40', tool: 'Bash', input: { command: 'git push' } })
+  const path = asked.path.replace('asks', 'answers')
+  for (const bad of ['{', 'null', JSON.stringify({ answer: YES }), JSON.stringify({ answer: YES, mark: await sign(newKey(), asked.text, YES) }),
+    JSON.stringify({ answer: YES, mark: await sign(k, asked.text, 'No') }), JSON.stringify({ answer: YES, mark: await sign(k, `${asked.text} `, YES) })]) {
+    w.files[path] = bad
+    await pass(clock)
+    expect(got).toBe(null)
+  }
+  w.files[path] = JSON.stringify({ answer: YES, mark: await sign(k, asked.text, YES) })
+  await until(clock, () => got !== null)
+  expect(got).toEqual({ decision: { behavior: 'allow' } })
+  expect(w.files[asked.path]).toBe(undefined)
+  expect(w.files[path]).toBe(undefined)
+})
+
+async function settled(c: Awaited<ReturnType<typeof connected>>, $: Engine, answer: string, more = {}) {
+  let got: { decision?: { behavior: string; updatedInput?: unknown } } | null = null
+  void dialog($, more).then(d => (got = d))
+  await pass(c.clock)
+  const asked = lastAsk(c.w)
+  c.w.files[asked.path.replace('asks', 'answers')] = JSON.stringify({ answer, mark: await sign(c.k, asked.text, answer) })
+  await until(c.clock, () => got !== null)
+  return got!
+}
+const questions = [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }]
+const question = { tool_name: 'AskUserQuestion', tool_input: { questions } }
+
+test('a No denies', async ($, on) => {
+  expect((await settled(await connected($, on), $, 'No')).decision!.behavior).toBe('deny')
+})
+
+test('the option of a question is its answer', async ($, on) => {
+  expect((await settled(await connected($, on), $, 'B', question)).decision).toEqual({ behavior: 'allow', updatedInput: { questions, answers: { 'Which?': 'B' } } })
+})
+
+test('a text that is no option of the question answers nothing', async ($, on) => {
+  expect(await settled(await connected($, on), $, YES, question)).toEqual({})
+})
+
+test('a hook beneath that denies has the last word, and nothing is asked in the pane', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const before = w.writes.length
+  w.beneath = { decision: { behavior: 'deny', message: 'no' } }
+  let got: unknown = null
+  void dialog($).then(d => (got = d))
+  await pass(clock)
+  expect(got).toEqual({ decision: { behavior: 'deny', message: 'no' } })
+  expect(w.writes.slice(before).filter(x => x.path.startsWith(F))).toEqual([])
+})
+
+test('the words are not asked over a turn that began meanwhile, but after it', async ($, on) => {
+  const { w, clock } = world(on, 'worker', { who: who('worker'), files: { [`${F}/public`]: await publicOf(newKey()) } })
+  await start($, clock)
+  void dialog($)
+  await pass(clock)
+  await $.turn.complete({ answer: 'Done.', isAborted: false } as never)
+  await $.turn.start({ text: 'next', turnId: 't2' } as never)
+  await pass(clock, 3000)
+  for (let i = 0; i < 400; i++) await clock.settle()
+  expect(w.asked).toEqual([])
+  await endTurn($, clock)
+  await until(clock, () => w.asked.length === 1)
+})
+
+test('a failure leaves the dialog in its window', async ($, on) => {
+  const { w, clock } = world(on, 'worker', { who: who('worker'), files: { [`${F}/public`]: 'ab'.repeat(32) }, writesFail: true })
+  await start($, clock)
+  expect(await dialog($)).toEqual({})
+  expect(w.logs.join()).toContain('answered here only')
+})
+
+test('other words than those of the coordinator connect nothing, and a new need asks again', async ($, on) => {
+  const { w, clock } = world(on, 'worker', { who: who('worker'), files: { [`${F}/public`]: await publicOf(newKey()) } })
+  await start($, clock)
+  for (const n of [1, 2]) {
+    void dialog($)
+    await pass(clock)
+    expect(JSON.parse(lastAsk(w).text).key).toBe('')
+    await endTurn($, clock)
+    await until(clock, () => w.asked.length === n)
+  }
+  await endTurn($, clock)
+  expect(w.asked).toHaveLength(2) // nothing needed him in that turn
+})

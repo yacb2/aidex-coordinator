@@ -70,6 +70,28 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
 The coordinator is the session with the coordinator name whose folder is the project or under `project_roots`; one elsewhere counts only when
 all of that name share one folder.
 
+## Answers from the coordinator
+
+Off unless the profile has `"inbox": true`. Then each permission dialog and each question with one choice of a worker is also drawn on top of the
+coordinator's pane, whole: the session, its folder, the tool and every field. The owner answers it there or in the worker's window; the first answer counts.
+
+- **Buttons only on what can be read.** A request that does not show whole between the edges of the pane has none. A press counts only 1.5 seconds
+  after what is there was drawn there, a request that goes leaves its place empty while another waits below it, and no single key answers. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
+  inside it, `:` the rest of a long line.
+- **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text
+  that was drawn. The worker's module checks it against its own request. A file that another program writes there answers nothing.
+- **Connecting a worker.** The first line of the pane is always five words made from the key: only that line counts. At the end of a turn that
+  needed the owner, the worker's window asks which words are there, among others that no pane shows. Until then, its dialogs are answered in its window.
+- **A restart of the coordinator, or a new version of this plugin, makes a new key**, and each open worker asks for the words once more. Nothing else can
+  change the key that a worker trusts.
+- **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, and more than three requests of
+  one session. A hook of yours that denies has the last word.
+- **When anything fails, the dialog stays in the worker's window**, never a Yes.
+- **What it does not stop:** a worker that changes its own settings or the code of the plugin, a program that types in the owner's terminal, and a text that
+  deceives the owner. The reason that a hook gives for asking is not in the request, so it is not drawn.
+
+The requests are in `tmp/coordinator-inbox` in Claude Code's folder.
+
 ## The watcher
 
 `scripts/watch.py` wakes parked sessions; launchd keeps it up (macOS) and `abduco` holds each woken session. From a checkout of the plugin, in the
@@ -152,6 +174,7 @@ unless `AIDEX_COORDINATOR_PROJECT` names the project). `job.py status` says whic
 | `other_parked_folders` | `[]` | folders with the park records of another system, absolute or from `~`: the sweep lists those sessions, and nothing here wakes or changes them |
 | `claude_command` | `["claude"]` | what starts Claude Code when a parked session wakes. It runs in the folder of that session: write a file in it by its whole path |
 | `todo_command` | `[]` | command that keeps the owner's to-dos, called with `add <JSON>`, `close <JSON>` or `check`; prints JSON, `{"error": "..."}` when it fails. Without it the pane has no to-do tools |
+| `inbox` | `false` | `true`: what a worker's dialogs ask is also in the coordinator's pane, and the owner can answer it there (see "Answers from the coordinator") |
 
 `open.sh` is called as `open.sh --env K=V... [--settings <file>] <folder> <name> <prompt>`, the others with the name of the session.
 `<prompt>` is short: the name, and the path of a private file with the first prompt, because every program of the computer can read the arguments of

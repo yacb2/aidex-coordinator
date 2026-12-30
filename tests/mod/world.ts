@@ -49,6 +49,14 @@ export type World = {
   writes: { path: string; text: string }[]
   writesFail: boolean
   files: Record<string, string>
+  /** When each file was written; what is not here was written now. */
+  times: Record<string, number>
+  /** Milliseconds that each write takes, and what a hook beneath the mod says of a dialog. */
+  writeWaits: number
+  beneath: unknown
+  /** The questions opened in this window, and the answer to each: its text, or a choice among the options. */
+  asked: { question: string; options: string[] }[]
+  picks: (options: string[]) => string
 }
 
 /** As panel.py gives a session: a question to the owner is also in `questions`, with its event. */
@@ -76,7 +84,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
     todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, dropsOwner: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
-    box: '', writes: [], writesFail: false, files: {}, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
+    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, beneath: {}, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
   const clock = mock.clock(on, { now: NOW })
@@ -98,6 +106,10 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
   const bad = { value: { exitCode: 1, stdout: '', stderr: 'boom\n', isStdoutTruncated: false, isStderrTruncated: false } }
   on('process.run', async (_, e) => {
     const argv = [...e.argv]
+    if (argv[0] === '/bin/sleep') {
+      await clock.sleep(Number(argv[1]) * 1000)
+      return ok('')
+    }
     w.runs.push(argv)
     w.inits.push(e.init ?? {})
     if (w.windowFails && String(argv[2]).endsWith('/window.py')) return { value: { ...bad.value, stderr: w.windowFails + '\n' } }
@@ -123,14 +135,32 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     return ok(out)
   })
   on('prompt.read', () => ({ value: { text: w.box, cursor: 0 } }))
-  on('fs.write', (_, e) => {
+  on('fs.write', async (_, e) => {
+    if (w.writeWaits > 0) await clock.sleep(w.writeWaits)
     if (w.writesFail) throw new Error('no folder')
     w.writes.push({ path: e.path, text: e.text as string })
+    if (e.path.includes('/inbox/')) {
+      w.files[e.path] = e.text as string
+      delete w.times[e.path]
+    }
     return { value: undefined }
   })
   on('fs.read', (_, e) => {
     if (w.files[e.path] === undefined) throw new Error('no such file')
     return { value: w.files[e.path]! } as never
+  })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    const { questions } = e as unknown as { questions: { question: string; options: { label: string }[] }[] }
+    const { question } = questions[0]!
+    const options = questions[0]!.options.map(o => o.label)
+    w.asked.push({ question, options })
+    return { result: { questions, answers: { [question]: w.picks(options) } } } as never
+  })
+  on('classic.PermissionRequest', () => w.beneath as never)
+  on('fs.list', async (_, e) => {
+    const names = Object.keys(w.files).filter(p => p.startsWith(`${e.path}/`))
+    const now = await clock.now()
+    return { value: names.map(p => ({ name: p.slice(e.path!.length + 1), kind: 'file', size: w.files[p]!.length, mtimeMs: w.times[p] ?? now, isLink: false })) } as never
   })
   on('fs.remove', (_, e) => {
     delete w.files[e.path]

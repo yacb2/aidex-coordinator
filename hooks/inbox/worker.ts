@@ -1,0 +1,93 @@
+import type { EngineInterface } from 'claude-code'
+
+import { NO, YES, isSigned, isTaken, newId, newKey, publicOf, questionOf, rawOf, unhex, wordsOf } from './request'
+
+const POLL_S = '0.4'
+const BEATS = 5 // polls between two signs that this session still waits
+const NONE = 'None of these'
+const QUESTION =
+  'To answer this session from the coordinator: which five words are on the first line of the pane in the coordinator\'s window? Look only at that first line. One letter that differs means none of these.'
+
+// The key whose answers count. Only here: a restart or a reload asks for the words again.
+let trusted = ''
+let isPairDue = false
+let isConnecting = false
+
+type Asked = { session_id: string; cwd: string; tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }
+type Decision = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string }
+
+async function publicKey($: EngineInterface, folder: string): Promise<string> {
+  const text = (await $.fs.read(`${folder}/public`).catch(() => '')).trim()
+  return unhex(text).length === 32 ? text : ''
+}
+
+/** The owner's signed answer to this dialog, or null when it ended in the worker's own window, which stays usable all the time. */
+export async function waitForAnswer($: EngineInterface, e: Asked, name: string, folder: string, signal: AbortSignal): Promise<Decision | null> {
+  const input = e.tool_input as Record<string, unknown>
+  if (!input || typeof input !== 'object' || !isTaken(e.tool_name, input) || isConnecting) return null
+  const shown = await publicKey($, folder)
+  if (shown === '') return null // no coordinator with an inbox is up
+  if (trusted !== shown) isPairDue = true
+  const key = trusted
+  const id = newId()
+  const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', folder: e.cwd, key, tool: e.tool_name, input })
+  const ask = `${folder}/asks/${id}.json`
+  const answer = `${folder}/answers/${id}.json`
+  try {
+    for (let n = 0; !signal.aborted; n++) {
+      if (n % BEATS === 0) await $.fs.write(ask, raw)
+      await $.process.run(['/bin/sleep', POLL_S], { timeoutMs: 5000 })
+      if (key === '') continue
+      let got: { answer?: unknown; mark?: unknown } | null
+      try {
+        got = JSON.parse(await $.fs.read(answer))
+      } catch {
+        continue
+      }
+      if (typeof got?.answer !== 'string' || typeof got.mark !== 'string' || !(await isSigned(key, raw, got.answer, got.mark))) continue
+      if (signal.aborted) return null
+      return decided(e.tool_name, input, got.answer)
+    }
+    return null
+  } catch (error) {
+    if (signal.aborted) return null // answered in this window: the wait was cut
+    throw error
+  } finally {
+    await $.fs.remove(ask).catch(() => {})
+    await $.fs.remove(answer).catch(() => {})
+  }
+}
+
+function decided(tool: string, input: Record<string, unknown>, answer: string): Decision | null {
+  const q = questionOf(tool, input)
+  if (q) return q.options.some(o => o.label === answer) ? { behavior: 'allow', updatedInput: { questions: input.questions, answers: { [q.question]: answer } } } : null
+  if (answer === YES) return { behavior: 'allow' }
+  return answer === NO ? { behavior: 'deny', message: 'The owner said No in the coordinator.' } : null
+}
+
+/** After a turn that needed the owner, in this window: which words the coordinator's pane shows, among others that no pane shows. */
+export async function connect($: EngineInterface, folder: string, isFree: () => boolean) {
+  if (!isPairDue || isConnecting) return
+  const key = await publicKey($, folder)
+  if (key === '' || key === trusted) {
+    isPairDue = false
+    return
+  }
+  const real = await wordsOf(key)
+  const others = await Promise.all([0, 1].map(async () => wordsOf(await publicOf(newKey()))))
+  const at = crypto.getRandomValues(new Uint8Array(1))[0]! % 3 // 256 is not a multiple of 3: of no weight here, the place is no secret
+  const [a, b] = others as [string, string]
+  // The first option is the one that a key typed for something else would choose.
+  const options = [NONE, ...(at === 0 ? [real, a, b] : at === 1 ? [a, real, b] : [a, b, real])]
+  if (!isFree()) return // another turn began: after that one
+  isPairDue = false
+  isConnecting = true
+  try {
+    const got = await $.ui.ask(QUESTION, { options })
+    if (got === real) trusted = key
+  } catch {
+    // closed with no answer: not connected
+  } finally {
+    isConnecting = false
+  }
+}

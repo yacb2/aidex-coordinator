@@ -42,6 +42,7 @@ DEFAULTS = {
     "other_parked_folders": [],
     "claude_command": ["claude"],
     "todo_command": [],
+    "inbox": False,
 }
 
 
@@ -137,7 +138,7 @@ def checked(path):
             raise ProfileError(f"{path}: unknown field {key!r}")
         if type(value) is not type(DEFAULTS[key]):
             raise ProfileError(f"{path}: {key!r} must be {type(DEFAULTS[key]).__name__}")
-        items = value.values() if isinstance(value, dict) else value
+        items = value.values() if isinstance(value, dict) else [] if isinstance(value, bool) else value
         if not all(isinstance(i, str) for i in items):
             raise ProfileError(f"{path}: {key!r} must hold only strings")
     for key in ("coordinator", "worker_marker"):

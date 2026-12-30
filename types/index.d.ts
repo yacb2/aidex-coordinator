@@ -1,6 +1,9 @@
 /** What a worker knows of its prompt box: a text is written there, and one was put aside (ctrl+s) and is still out of it. */
 export type Draft = { isWritten: boolean; isAside: boolean }
 
+/** A request of a worker, as its text, and how it ended: '' while it waits. */
+export type Asked = { raw: string; end: string }
+
 export type Who = {
   kind: 'coordinator' | 'worker' | 'named' | 'none'
   name: string
@@ -18,6 +21,8 @@ export type Who = {
   drafts?: string
   /** The folder with the first prompt of each worker that was opened and did not take it yet. */
   prompts?: string
+  /** The folder of the requests that the owner answers in the coordinator's pane; empty when the profile has it off. */
+  inbox?: string
   tags: string
 }
 
@@ -108,6 +113,6 @@ export type Kept = Pick<Board, 'held' | 'marks' | 'lines' | 'known'>
 
 declare module 'claude-code' {
   interface PluginState {
-    'aidex-coordinator': { board: Shaped<Board>; kept: Shaped<Kept | null>; unreached: Shaped<string[]>; draft: Shaped<Draft> }
+    'aidex-coordinator': { board: Shaped<Board>; kept: Shaped<Kept | null>; unreached: Shaped<string[]>; draft: Shaped<Draft>; requests: Shaped<Asked[]> }
   }
 }

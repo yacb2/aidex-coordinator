@@ -3,11 +3,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
+import { answer, begin, look, placed, publicKeyOf, show as showKey, shownWords, trimmed } from './inbox/coordinator'
+import { draw } from './inbox/request'
+import { connect, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Going, Kind, Progress, Section } from './pane/board'
 import { clean, linkLabel, webHref, wrapItems } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
-import type { Board, Draft, Kept, Status, StatusItem, Who } from '../types'
+import type { Asked, Board, Draft, Kept, Status, StatusItem, Who } from '../types'
 
 const PANE = 'waiting'
 const TITLE = 'Waiting on you'
@@ -22,6 +25,8 @@ const TAGS_MS = 120_000 // sent again with no change: a window that was closed a
 const NOTICE_TIMEOUT_MS = 90_000 // above what notice.py gives the bridge
 const KNOWN_ASKED = 60 // of the sessions the pane ever saw, the latest
 const SAID_AT_ONCE = 10
+const INBOX_MS = 1_000
+const CONNECT_MS = 300 // once the turn is over: a question of ours never opens over another dialog
 const DRAFT_MS = 60_000 // attend.py believes what was said in the last three minutes
 const SHOW_MS = 150_000 // a parked session has a minute to come up before its window opens
 const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
@@ -47,6 +52,8 @@ const unreached = atom({ plugin: 'aidex-coordinator', key: 'unreached' } as cons
 
 // In the state of the session, so that a reload of the plugin keeps it: the box reads as empty while something covers it.
 const NOTHING: Draft = { isWritten: false, isAside: false }
+/** The requests of the workers that the owner can answer in the pane. */
+const requests = atom({ plugin: 'aidex-coordinator', key: 'requests' } as const, [] as Asked[], { shape: 'requests-2' })
 const draft = atom({ plugin: 'aidex-coordinator', key: 'draft' } as const, NOTHING, { shape: 'draft-1' })
 
 const saying = new Set<string>()
@@ -68,6 +75,7 @@ let debt: string | null = null
 let pending: string[] = []
 let nextIsOwner = false
 let isFirstTurn = true
+let turns = 0
 let isDraftFailed = false
 let promptFile: string | null = null
 let drafting: Promise<void> = Promise.resolve()
@@ -386,6 +394,7 @@ async function openPane($: EngineInterface, self: Who) {
     })
   }
   void $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
+  if (self.inbox) await openInbox($, self.inbox)
   $.clock.every(SESSIONS_MS, () => void apart($, tick('sessions', () => readSessions($))))
   $.clock.every(DAY_MS, () => {
     void apart($, tick('day', () => readDay($)))
@@ -397,6 +406,25 @@ async function openPane($: EngineInterface, self: Who) {
   void apart($, refreshDay($))
   if (self.status) void apart($, refreshStatus($))
   if (self.todo) void apart($, once('todo', () => checkTodos($)))
+}
+
+async function openInbox($: EngineInterface, folder: string) {
+  await update($, requests, () => []) // what an earlier process drew was for another key
+  await begin()
+  await claimInbox($, folder)
+  $.clock.every(INBOX_MS, () => void apart($, tick('inbox', () => readInbox($, folder))))
+  $.clock.every(SESSIONS_MS, () => void apart($, tick('claim', () => claimInbox($, folder))))
+}
+
+async function claimInbox($: EngineInterface, folder: string) {
+  const self = await askAgain($)
+  if (self.kind === 'coordinator' && self.coordinator === self.name) await showKey($, folder)
+}
+
+async function readInbox($: EngineInterface, folder: string) {
+  const before = await read($, requests)
+  const after = await look($, folder, before)
+  if (after !== before) await update($, requests, () => after)
 }
 
 /** The only place that opens an address, and only a web one. */
@@ -509,8 +537,27 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Any failure leaves the dialog where it is, in this window: never a Yes.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    let beneath: Awaited<ReturnType<typeof next>> | null = null
+    try {
+      const self = await identify($)
+      if (self?.kind === 'worker' && self.inbox) {
+        beneath = await next(e) // a hook that denies stays the last word
+        if (beneath.decision !== undefined) return beneath
+        const { name } = await askAgain($) // it may have another name by now
+        const decision = typeof name === 'string' ? await waitForAnswer($, e, name, self.inbox, next.signal) : null
+        if (decision !== null) return { ...beneath, decision }
+      }
+    } catch (error) {
+      $.ui.log(`aidex-coordinator: this dialog is answered here only: ${why(error)}`)
+    }
+    return beneath ?? next(e)
+  })
+
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
+      turns++
       // The prompt starts this turn, so this turn answers for it.
       if (e.text === debt) debt = null
       // The kickoff of a successor is not a prompt of the owner's, however it got here.
@@ -568,6 +615,9 @@ export const register: Register = on => {
         })
       } else debt = null
       void apart($, identify($).then(self => (self?.kind === 'coordinator' ? refreshSessions($) : undefined)))
+      const inbox = known?.kind === 'worker' ? known.inbox : ''
+      const ended = turns
+      if (inbox) $.clock.after(CONNECT_MS, () => void apart($, connect($, inbox, () => turns === ended)))
     }
     return next(e)
   })
@@ -832,12 +882,57 @@ export const register: Register = on => {
         )}
       </Box>
     )
+    // First in the pane, so that the row of each one is known: buttons only on what shows whole between the pane's edges. The words are there
+    // always, on the first line: a worker asks for them when nothing waits any more, and no text of others may stand in for them.
+    const asked = known?.inbox ? await read($, requests) : []
+    const { offset, bodyRows } = e.props.scroll
+    let top = 2
+    const inbox = asked.flatMap(({ raw, end }) => {
+      const r = draw(raw, publicKeyOf(), e.props.bodyColumns - 3, bodyRows)
+      if (r === null) return []
+      const from = top
+      top += r.lines.length + 2
+      const isWhole = from >= offset && top - 1 <= offset + bodyRows
+      return [{ ...r, end, options: isWhole && end === '' ? r.options : [] }]
+    })
+    if (known?.inbox) placed(e.surface, JSON.stringify([offset, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines.length, r.options])]), now)
+    const settle = async (r: (typeof inbox)[number], option: string) => {
+      if (!(await answer($, known!.inbox!, e.surface, r.id, r.raw, option))) $.ui.toast('The pane had just changed: look at it and press again.')
+      else await update($, requests, all => trimmed(all.map(a => (a.raw === r.raw ? { ...a, end: `You answered: ${option}` } : a))))
+    }
+    const inboxRows = known?.inbox && (
+      <Box flexDirection="column">
+        <Text dimColor wrap="truncate-end">{`This coordinator: ${shownWords()}`}</Text>
+        {inbox.length > 0 && (
+          <Text bold color="warning" wrap="truncate-end">{ruled(` YOUR ANSWER IS NEEDED  ${inbox.filter(r => r.end === '').length}  `)}</Text>
+        )}
+        {inbox.map(r => (
+          <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
+            {r.lines.map((line, i) => (
+              <Text wrap="truncate-end" dimColor={r.end !== ''}>{r.end === '' ? line : i === 0 ? r.end : ' '}</Text>
+            ))}
+            {r.options.length > 0 ? (
+              <Box gap={1}>
+                {r.options.map(option => (
+                  <Button key={`inbox:${r.id}:${option}`} label={option} onPress={() => settle(r, option)} />
+                ))}
+              </Box>
+            ) : (
+              <Text color="warning" wrap="truncate-end">
+                {r.end !== '' ? ' ' : r.key === publicKeyOf() ? 'Not whole here: scroll, or answer it in its window.' : 'Not connected: answer it in its window.'}
+              </Text>
+            )}
+          </Box>
+        ))}
+      </Box>
+    )
     const { working, waiting, parked, idle } = v.counts
     // Inline, the frame fits the tree: there is no foot to push the block to.
     const height = b.status !== null && e.props.placement !== 'inline' ? e.props.scroll.bodyRows : undefined
 
     return (
       <Box flexDirection="column" paddingX={1} minHeight={height}>
+        {inboxRows}
         <Box flexDirection="column" paddingLeft={1}>
           {[...v.notices, ...missed].map(notice => (
             <Text color="warning">{notice}</Text>

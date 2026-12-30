@@ -126,6 +126,7 @@ def who(session_id):
             "todo": bool(p["todo_command"]), "status": bool(p["status_command"]), "rows": p["pane_sessions"] == "rows",
             "prompts": str(prof.config() / "tmp/coordinator-prompts"),
             "drafts": str(prof.config() / "tmp/coordinator-drafts"),
+            "inbox": str(prof.config() / "tmp/coordinator-inbox") if p["inbox"] is True else "",
             "tags": tags if os.path.isfile(tags) else ""}
 
 
