@@ -63,6 +63,42 @@ for (const [sort, t] of [
   })
 }
 
+const OPENING = 'shop#40\n1. **Goal:** review it'
+
+test('the prompt that a worker was opened with is not a turn of the owner', async ($, on) => {
+  const { w, clock } = world(on, 'worker')
+  await start($, clock)
+  await turn($, clock, { text: OPENING })
+  expect(w.sends).toEqual([])
+
+  await turn($, clock, { answer: 'Changed.' }, 't2')
+  expect(w.sends.map(s => s.text)).toEqual(['[shop#40] OWNER-TURN: Changed.'])
+})
+
+test('what the owner writes while the opening prompt runs is reported', async ($, on) => {
+  const { w, clock } = world(on, 'worker')
+  await start($, clock)
+  const during = () => $.prompt.submit({ text: 'wait', origin: { kind: 'composer' }, wait: false, turnId: 't1' })
+  await turn($, clock, { text: OPENING, during })
+
+  expect(w.sends).toHaveLength(1)
+})
+
+for (const [sort, first, second] of [
+  ['with another first line', 'shop#401\n1. go', undefined],
+  ['with the name inside a line', 'shop#40 go on', undefined],
+  ['later than the first turn', 'do it', OPENING],
+] as [string, string, string | undefined][]) {
+  test(`a prompt ${sort} is the owner's`, async ($, on) => {
+    const { w, clock } = world(on, 'worker')
+    await start($, clock)
+    await turn($, clock, { text: first })
+    if (second !== undefined) await turn($, clock, { text: second }, 't2')
+
+    expect(w.sends).toHaveLength(second === undefined ? 1 : 2)
+  })
+}
+
 test('a prompt that was dropped does not make the next turn the owner\'s', async ($, on) => {
   const { w, clock } = world(on, 'worker')
   await start($, clock)

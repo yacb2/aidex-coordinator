@@ -43,7 +43,8 @@ const isAskedAgain: Record<string, boolean> = {}
 
 // Reports that arrived before the kind of this session was known.
 let early: { text: string; at: number }[] = []
-const turn = { isOwner: false, isReported: false, isSuccessor: false, isResumed: false }
+// `opening`: the first line of the prompt this process started with, while nothing else was typed into that turn.
+const turn = { isOwner: false, isReported: false, isSuccessor: false, isResumed: false, opening: null as string | null }
 // The text of a prompt of the owner's typed into a turn that had already reported: that report does not cover it.
 let debt: string | null = null
 let pending: string[] = []
@@ -318,7 +319,7 @@ async function askAgain($: EngineInterface): Promise<any> {
 }
 
 /** To the coordinator there is now; when nobody can be told, one log line. */
-async function tell($: EngineInterface, label: string, line: (self: Who) => string) {
+async function tell($: EngineInterface, label: string, line: (self: Who) => string | null) {
   try {
     if (known !== null && known.kind !== 'worker') return
     const self = await askAgain($)
@@ -327,12 +328,14 @@ async function tell($: EngineInterface, label: string, line: (self: Who) => stri
       return
     }
     if (self.kind !== 'worker') return
+    const text = line(self)
+    if (text === null) return
     if (!self.coordinator) {
       $.ui.log(`aidex-coordinator: ${label} not sent: ${self.coordinatorWhy || 'no coordinator is listed'}`)
       return
     }
     const to = self.coordinatorId ? { sessionId: self.coordinatorId } : self.coordinator
-    const sent = await $.session.send({ to, text: line(self) })
+    const sent = await $.session.send({ to, text })
     if (!sent.isDelivered) $.ui.log(`aidex-coordinator: ${label} not delivered: ${sent.reason}`)
   } catch (error) {
     $.ui.log(`aidex-coordinator: ${label} not sent: ${why(error)}`)
@@ -369,6 +372,7 @@ export const register: Register = on => {
     const result = await next(e)
     if (isOwner && result.drop === undefined) {
       turn.isOwner = true
+      turn.opening = null
       if (turn.isReported) debt = result.text
       if (result.text.trim() !== '') pending = [...pending, result.text]
     }
@@ -382,6 +386,7 @@ export const register: Register = on => {
       // The kickoff of a successor is not a prompt of the owner's, however it got here.
       turn.isSuccessor = isFirstTurn && e.text.trim() === SUCCESSOR_KICKOFF
       turn.isResumed = false
+      turn.opening = isFirstTurn ? e.text.split('\n')[0]!.trim() : null
       isFirstTurn = false
       const at = pending.indexOf(e.text)
       turn.isOwner = !turn.isSuccessor && (nextIsOwner || at >= 0)
@@ -416,7 +421,10 @@ export const register: Register = on => {
         void tell($, 'RESUMED', self => reportAs(self, 'RESUMED', 'successor started from the handoff brief'))
       }
       turn.isSuccessor = false
-      const owe = () => tell($, 'OWNER-TURN', self => reportAs(self, 'OWNER-TURN', summary(e.answer)))
+      // The first prompt of a worker that was opened starts with its name alone (open_worker.py): the coordinator wrote it, not the owner.
+      const { opening } = turn
+      const owe = () =>
+        tell($, 'OWNER-TURN', self => (opening === self.name ? null : reportAs(self, 'OWNER-TURN', summary(e.answer))))
       if (isOwed) void owe()
       // Whether that prompt went into this turn or starts the next one shows only when the next one starts.
       else if (debt !== null && !e.isAborted) {
