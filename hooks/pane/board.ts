@@ -24,6 +24,7 @@ const said = (text: unknown) => clean(typeof text === 'string' ? shorten(text) :
 
 export const DAY_STALE_MS = 10 * 60_000
 const SWEEP_STALE_MS = 2 * 60_000
+const RESULT_MS = 24 * 60 * 60_000
 const HEARD_LATE_MS = 2 * 60_000 // a question has the time of the transcript, or that of the message that brought it
 const QUESTIONS = ['NEEDS-OWNER', 'PAGE-READY'] // the owner's
 const BLOCKS = ['BLOCKED', 'NEEDS-TOOL'] // the coordinator's
@@ -317,7 +318,7 @@ const LINE_TO: Record<LineGroup, 'needs' | Counted> = {
   NEEDS_YOU: 'needs', WORKING: 'working', WAITING_ON_OTHERS: 'waiting', IDLE: 'idle', PARKED: 'parked',
 }
 
-export type Kind = 'decision' | 'page' | 'change' | 'note' | 'app' | 'blocked' | 'closed'
+export type Kind = 'decision' | 'page' | 'change' | 'note' | 'app' | 'blocked' | 'closed' | 'result'
 
 /** What waits on one session, or one thing of the day. `session` is the window a press shows, `url` the page a link opens. */
 export type Entry = {
@@ -358,6 +359,8 @@ export type View = {
   entries: Entry[]
   blocked: Entry[]
   closed: Entry[]
+  /** What parked sessions wrote when nobody was there. It waits for a look, not for an answer: out of the count. */
+  results: Entry[]
   lines: string[]
   counts: Record<Counted, number>
   going: { group: Going; rows: Progress[] }[]
@@ -552,6 +555,15 @@ export function view(board: Board, now: number): View {
   const rows = rowsOf([...needs, ...blocked], false).sort(oldestFirst)
   const gone = rowsOf(closed, true).sort(oldestFirst)
 
+  const results = board.sessions.flatMap((s): Entry[] => {
+    const first = (s.lastText ?? '').split('\n').map(l => clean(l)).find(l => l !== '')
+    if (!isParked(s) || first === undefined || s.lastTextAt == null || now - s.lastTextAt > RESULT_MS) return []
+    return [{
+      title: clean(s.name), kind: 'result', at: s.lastTextAt, badge: null, parts: [{ label: null, text: said(first.replace(/^#+ /, '')) }],
+      note: null, since: null, minutes: null, session: s.name, url: null, isParked: true,
+    }]
+  }).sort(oldestFirst)
+
   const counts = { working: 0, waiting: day?.waiting ?? 0, parked: 0, idle: 0 }
   const going: Record<Going, Progress[]> = { working: [], waiting: [], finished: [], idle: [], parked: [] }
   const groups: Record<string, Group> = {}
@@ -610,13 +622,13 @@ export function view(board: Board, now: number): View {
 
   const lines = day?.lines ?? []
   const hasRead = (board.sweptAt !== null || board.sweepError !== null) && (day !== null || board.dayError !== null)
-  const empty = entries.length + lines.length + stuck.length + gone.length > 0 ? null
+  const empty = entries.length + lines.length + stuck.length + gone.length + results.length > 0 ? null
     : !hasRead ? 'Reading...'
     : notices.length > 0 ? 'Nothing listed, but not everything could be read'
     : 'Nothing waits on you'
   const detached = board.detached.filter(n => groups[n] !== 'waiting' && groups[n] !== 'parked')
 
-  return { notices, now: heading, sections, entries, blocked: stuck, closed: gone, lines, counts, going: goes, detached, empty, groups }
+  return { notices, now: heading, sections, entries, blocked: stuck, closed: gone, results, lines, counts, going: goes, detached, empty, groups }
 }
 
 const TAGS: Record<Group, string> = { needs: 'YOU', blocked: 'WAIT', working: 'WORK', waiting: 'WAIT', parked: '', idle: '' }

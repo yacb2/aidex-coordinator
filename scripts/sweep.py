@@ -23,6 +23,8 @@ import turns  # noqa: E402
 
 TAILS = (2 * 1024 * 1024, 16 * 1024 * 1024)
 SHOWN = 300  # characters of a text in the list; --json has it whole
+LONG, KEPT = 15, 4000  # lines that make a text a result; characters of it that a park keeps
+TABLE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*\|[\s|:-]*$", re.M)
 ASKS = ("NEEDS-OWNER", "PAGE-READY", "BLOCKED")
 QUESTIONS = ASKS[:2]  # to the owner
 STATES = (*ASKS, "NEEDS-TOOL", "POSTED", "UPDATE", "DONE")  # the reports that say how a session is
@@ -146,6 +148,36 @@ def transcript(path, general):
     return found
 
 
+def unseen_result(path):
+    """(text, when, as written) of the last long text of the last turn, its end when it is very long; None when the owner began that turn or
+    wrote in it, or it has none. A short line that closes the turn does not stand for it."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - TAILS[1]))
+            lines = f.read().split(b"\n")
+    except OSError:
+        return None
+    found = None
+    for line in reversed(lines):
+        try:
+            rec = json.loads(line)
+            if owner_text(rec):
+                return None
+            if rec.get("type") == "assistant" and not found:
+                for block in reversed(rec["message"]["content"]):
+                    text = block["text"].strip() if block.get("type") == "text" else ""
+                    if text.count("\n") + 1 >= LONG or TABLE.search(text):
+                        found = text if len(text) <= KEPT else text[-KEPT:].partition("\n")[2] or text[-KEPT:], rec.get("timestamp")
+                        break
+            # A result of a tool, a skill that was loaded and the summary of a compaction are inside a turn.
+            elif rec.get("type") == "user" and not rec.get("isCompactSummary") and (rec.get("origin") or not rec.get("isMeta")
+                                                                                     and isinstance(rec["message"]["content"], str)):
+                return found
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return None  # the start of the turn was not read: it may be the owner's
+
+
 def terminal_above(pid, procs):
     seen = set()
     while pid in procs and pid not in seen:
@@ -207,7 +239,8 @@ def collect(cfg, names, procs):
             r = record(f)
             if r and r.get("sessionId") not in live | parked:
                 parked.add(r.get("sessionId"))
-                add(r, status=status, waitsOn=waits_on(r), error=r.get("error"), updatedAt=as_ms(r.get("parkedAt")), window="none")
+                add(r, status=status, waitsOn=waits_on(r), error=r.get("error"), updatedAt=as_ms(r.get("parkedAt")), window="none",
+                    lastText=r.get("lastText"), lastTextAt=as_ms(r.get("lastTextAt")))
     return sorted(sessions, key=lambda s: s["name"]), live | parked, unreadable
 
 

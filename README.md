@@ -56,6 +56,8 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   **can be closed**, or **still open** and why; a parked one that waits for nothing says so. Then the totals at the end are left out.
   On top it says what reaches nobody by itself: a message on the bridge that a session, live or closed, left unread for 3 minutes, and a parked session that
   did not wake in 3 tries. The coordinator is told of each once, in a turn of its own.
+  A parked session whose last turn nobody of yours began, and that wrote something long there (15 lines, or a table), is listed for 24 hours with its
+  first line; press it to read it in its window.
   With a `status_command`, a block at the foot of the pane shows what that command prints: a title, one row for each label with its items, and how old
   the data is (in the warning colour after 10 minutes). It is read every 2 minutes and on `/waiting refresh`. When it cannot be read, one line says why.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the

@@ -26,7 +26,7 @@ const SHOW_MS = 150_000 // a parked session has a minute to come up before its w
 const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
 // Keys of the person's theme, so that each reads on a dark and on a light one.
 const COLORS: Record<Kind, string> = {
-  decision: 'warning', page: 'suggestion', change: 'success', note: 'merged', app: 'suggestion', blocked: 'error', closed: 'inactive',
+  decision: 'warning', page: 'suggestion', change: 'success', note: 'merged', app: 'suggestion', blocked: 'error', closed: 'inactive', result: 'suggestion',
 }
 const GOING: Record<Going, { title: string; color: string }> = {
   working: { title: 'Working', color: 'suggestion' }, waiting: { title: 'Waiting on others', color: 'merged' },
@@ -763,6 +763,7 @@ export const register: Register = on => {
         {v.sections.map((s, i) => (s.kind === 'app' ? dayClass(s, i) : section(s.kind, s.title, s.entries)))}
         {v.blocked.length > 0 && section('blocked', 'Blocked', v.blocked)}
         {v.closed.length > 0 && section('closed', 'Left open by closed sessions', v.closed)}
+        {v.results.length > 0 && section('result', 'Written while you were away', v.results)}
         {known?.rows && v.going.map(({ group, rows }) => (
           <Box flexDirection="column">
             <Text bold color={GOING[group].color} wrap="truncate-end">

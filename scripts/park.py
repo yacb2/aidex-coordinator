@@ -127,8 +127,12 @@ def myself(procs):
     raise Cannot("this does not run inside a registered session")
 
 
+def transcript_of(s):
+    return prof.config() / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(s["cwd"])) / f"{s['sessionId']}.jsonl"
+
+
 def said(s, p):
-    path = prof.config() / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(s["cwd"])) / f"{s['sessionId']}.jsonl"
+    path = transcript_of(s)
     if not os.access(path, os.R_OK):
         raise Cannot(f"its transcript cannot be read, so nobody knows what is open here: {path}")
     return sweep.transcript(path, {own: event for event, own in p["event_names"].items()})
@@ -213,6 +217,16 @@ def park(args, now):
     return 0
 
 
+def keep_result(f, s):
+    """What a turn that the owner did not begin wrote at length goes in the record, for its window is about to close."""
+    try:
+        r, found = sweep.record(f), sweep.unseen_result(transcript_of(s))
+        if r and found and r.get("lastText") != found[0]:
+            write(f, json.dumps({**r, "lastText": found[0], "lastTextAt": found[1]}, indent=1))
+    except Exception as e:  # it never stops the park
+        log(f"{s['name']}: its last text was not kept: {type(e).__name__}: {e}")
+
+
 def leave(pid, parked_at):
     """Ends the session of that pid once its turn is over. A session that does not end, or where something of the owner's came up
     meanwhile, is not parked: its record goes away. A record of a later park belongs to the helper of that one."""
@@ -257,6 +271,7 @@ def leave(pid, parked_at):
         if asked and asked["at"] >= since:
             why = "it asked the owner something after it parked"
             break
+        keep_result(f, now)
         if p["window_commands"]:
             r = subprocess.run([sys.executable, "-I", str(HERE / "window.py"), "close", "--keep", s["name"]], capture_output=True, text=True)
             why = f"the close was refused: {r.stderr.strip()[-300:]}"

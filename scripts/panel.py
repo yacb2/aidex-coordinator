@@ -230,7 +230,7 @@ def sweep_data():
     try:
         swept = json.loads(out)
         own = profile()[1]["event_names"]
-        keys = ("name", "id", "status", "waitingFor", "updatedAt", "text", "textAt", "ownerAt", "report", "error", "waitsOn", "partial")
+        keys = ("name", "id", "status", "waitingFor", "updatedAt", "text", "textAt", "ownerAt", "report", "error", "waitsOn", "partial", "lastText", "lastTextAt")
         sessions = [{**{k: s.get(k) for k in keys},
                      "questions": [{"event": e, "label": own.get(e, e), "body": q["body"], "at": q["at"]}
                                    for e, q in s["questions"].items()],

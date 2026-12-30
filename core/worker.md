@@ -24,8 +24,8 @@ exactly `[<your session name>] <EVENT>: <one line>`.
 | RESTARTING | `continue with <the exact next step>`, your last message before a restart; you get the step back once up |
 
 Send a report alone, in its own step, before the step that opens a dialog: a call beside a dialog may be skipped. Send a skipped one again.
-OWNER-TURN is sent for you, never by hand. When a send fails, look up the live name and send it again; about a session that is gone, ask
-the coordinator.
+OWNER-TURN is sent for you, never by hand. When a send fails, look up the live name and send it again. A session that is not listed may be
+parked: write to it through the project's bridge, or without one as the skill `park` says. About one that is gone, ask the coordinator.
 
 ## What waits for {{owner}}, and where
 Reading, local tests, commits of your own paths in the workspace, your page and its rounds need no go: do them. A decision of

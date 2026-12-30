@@ -27,6 +27,9 @@ export type Listed = {
   text: string | null
   textAt?: number | null
   waitsOn?: string[] | null
+  /** Of a parked one: what a turn that the owner did not begin wrote at length. */
+  lastText?: string | null
+  lastTextAt?: number | null
   error: string | null
   partial: boolean
   report: { event: string; body: string; at: number | null } | null

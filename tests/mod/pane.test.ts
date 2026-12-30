@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { EMPTY, applyReport, applyRows, applySweep, keptOf } from '../../hooks/pane/board'
+import { EMPTY, applyReport, applyRows, applySweep, keptOf, view } from '../../hooks/pane/board'
 import type { Board } from '../../types'
 import { EVENTS, NOW, PANE, ownDay, report, screen, session, start, swept, world } from './world'
 
@@ -923,4 +923,14 @@ test('a blank line stands before each class, after the last one, and under the h
   await command($, 'refresh')
 
   expect(await margins()).toEqual({ classes: [], heading: 1 })
+})
+
+test('what a parked session wrote while nobody was there is listed for a day, out of the count', () => {
+  const wrote = (more: object) => view(applySweep(EMPTY, swept(session('AC-12', { status: 'parked', lastText: '\n## Result\n| a |', lastTextAt: NOW - 60_000, ...more })), NOW), NOW)
+  const v = wrote({})
+  expect(v.results.map(r => [r.title, r.parts[0]!.text, r.session, r.isParked])).toEqual([['AC-12', 'Result', 'AC-12', true]])
+  expect(v.entries).toEqual([])
+  expect(wrote({ status: 'busy' }).results).toEqual([])
+  expect(wrote({ lastTextAt: NOW - 24 * 3_600_000 - 1 }).results).toEqual([])
+  expect(wrote({ lastText: null }).results).toEqual([])
 })
