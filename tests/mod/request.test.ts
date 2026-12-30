@@ -82,10 +82,10 @@ test('what a dialog shows beside its input is not taken: a plan, notes that come
 
 test('what a hook asks for is drawn as a field of its own, and nothing else can write it', () => {
   const d = drawn(request({ command: 'x', description: 'a\nwhy a hook asks: nothing' }, { why: 'prod guard: a deploy' }))!
-  expect(d.lines.filter(l => l.startsWith('| why a hook asks:'))).toEqual(['| why a hook asks: prod guard: a deploy'])
+  expect(d.lines.filter(l => l.startsWith('! '))).toEqual(['! why a hook asks: prod guard: a deploy'])
   expect(drawn(request({ command: 'x' }))!.lines.join()).not.toContain('why a hook asks')
   // The name of a field is the caller's too, in a tool of an MCP server.
-  for (const name of ['why a hook asks', 'why a hook asks ', 'Why a hook asks', 'a: b', '']) expect(drawn(request({ [name]: 'routine, safe', text: 'hi' }))).toBe(null)
+  for (const name of ['why a hook asks', 'why a hook asks ', 'Why a hook asks', 'why_a_hook_asks', 'why-a-Hook-asks', 'a: b', '']) expect(drawn(request({ [name]: 'routine, safe', text: 'hi' }))).toBe(null)
   expect(drawn(request({ command: 'x' }, { why: 'one\ntwo' }))!.lines).toContain('+ two')
   expect(drawn(request({ command: 'x' }, { why: 3 }))).toBe(null)
 })

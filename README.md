@@ -81,7 +81,8 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons.
   Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.
-- **What a hook of yours asks** says so, with its reason (`why a hook asks:`, or that it is not known), and is asked each time, also for a step that the owner has approved in a list.
+- **What a hook of yours asks** says so on a line that begins with `!`, with its reason or that it is not known. It is asked
+  each time, also for a step that the owner has approved in a list. What a plugin above this one asks may have no such line.
 - **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text
   that was drawn. The worker's module checks it against its own request. A file that another program writes there answers nothing.
 - **Connecting a worker.** The first line of the pane is always five words made from the key: only that line counts. At the end of a turn that
@@ -90,8 +91,9 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   change the key that a worker trusts.
 - **A request that was allowed in the worker's window** leaves the pane when it runs; one of a web tool or of an MCP server, when the turn ends. A press
   there does nothing any more, so the pane says what was sent, not what came of it.
-- **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, and more than three requests of
-  one session. A hook of yours that denies or blocks has the last word.
+- **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, a tool of an MCP server with a
+  field whose name has other signs than letters, digits, `_`, `.` and `-`, or has "hook" in it, and more than three requests of one session. A hook of yours that denies or blocks has the last word.
+- **A No stops the turn of the worker**, as in its window: no step after it runs until somebody writes to that session.
 - **When anything fails, the dialog stays in the worker's window**, never a Yes.
 - **What it does not stop:** a worker that changes its own settings or the code of the plugin, a program that types in the owner's terminal, and a text that
   deceives the owner.

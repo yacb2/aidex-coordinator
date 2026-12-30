@@ -50,7 +50,7 @@ export async function wordsOf(publicKey: string): Promise<string> {
 /** What is not plain to the eye is written out between marks that no text can hold, for they would be written out too. */
 export const plain = (s: string) => [...s].map(c => ((c >= ' ' && c <= '~') || 'áéíóúñüÁÉÍÓÚÑÜ¿¡'.includes(c) ? c : `‹${c.codePointAt(0)!.toString(16)}›`)).join('')
 
-/** `|` begins a field, `+` a line break inside it, `:` the rest of a line too long for the pane: no value can pass for another field. */
+/** `!` begins the reason of a hook, `|` a field, `+` a line break inside it, `:` the rest of a line too long for the pane: no value can pass for another field. */
 function rows(field: string, width: number, breaks = true): string[] {
   const cut = new RegExp(`.{1,${Math.max(8, width - 2)}}`, 'g')
   return (breaks ? field.split('\n') : [field]).flatMap((l, n) => (plain(l).match(cut) ?? ['']).map((x, i) => `${i ? ':' : n ? '+' : '|'} ${x}`))
@@ -87,13 +87,13 @@ export function draw(raw: string, publicKey: string, width: number, rowsLeft: nu
   if (!/^[0-9a-f]{32}$/.test(r.id) || !/^[0-9a-f-]{36}$/.test(r.session) || !/^([0-9a-f]{64})?$/.test(r.key)) return null
   if (typeof r.name !== 'string' || typeof r.agent !== 'string' || typeof r.why !== 'string' || typeof r.folder !== 'string' || typeof r.tool !== 'string' || !r.input || typeof r.input !== 'object' || Array.isArray(r.input)) return null
   if (!isTaken(r.tool, r.input)) return null
-  if (!Object.keys(r.input).every(k => /^[\w.-]+$/.test(k))) return null // no space: the name of a field cannot be `why a hook asks`
+  if (!Object.keys(r.input).every(k => /^(?!.*hook)[\w.-]+$/i.test(k))) return null // the name of a field may be the caller's: none looks like `why a hook asks`
   const q = questionOf(r.tool, r.input)
   const body = q
     ? [...(q.header ? [`header: ${q.header}`] : []), `question: ${q.question}`, ...q.options.map(o => `- ${o.label}: ${o.description ?? ''}`)]
     : Object.entries(r.input).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
   const head = [`from: ${r.name} (${r.session.slice(0, 8)})`, ...(r.agent ? [`subagent: ${r.agent}`] : []), `folder: ${r.folder}`, `tool: ${r.tool}`]
-  const lines = [...head.flatMap(f => rows(f, width, false)), ...(r.why ? rows(`why a hook asks: ${r.why}`, width) : []), ...body.flatMap(f => rows(f, width))]
+  const lines = [...head.flatMap(f => rows(f, width, false)), ...(r.why ? rows(`why a hook asks: ${r.why}`, width).map((l, i) => (i ? l : l.replace('|', '!'))) : []), ...body.flatMap(f => rows(f, width))]
   const labels = q ? q.options.map(o => o.label) : [NO, YES]
   const isWhole = lines.length + 1 <= rowsLeft && labels.every(l => plain(l) === l && l.length <= LONGEST_LABEL) && labels.reduce((n, l) => n + l.length + 5, 0) <= width
   const title = `${plain(r.name).slice(0, 40)} (${r.session.slice(0, 8)})`

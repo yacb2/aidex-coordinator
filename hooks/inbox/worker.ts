@@ -22,7 +22,7 @@ const waits = new Set<Wait>()
 let left: string[] = [] // files of a wait that was cut: nothing can be removed then
 
 type Asked = { session_id: string; cwd: string; tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }
-type Decision = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string }
+type Decision = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string; interrupt: true }
 
 async function publicKey($: EngineInterface, folder: string): Promise<string> {
   const text = (await $.fs.read(`${folder}/public`).catch(() => '')).trim()
@@ -87,7 +87,7 @@ export function checked(tool: string, agent: string, input: unknown, out: { deci
   reasons.set(call, why.length > MOST_WHY ? `${why.slice(0, MOST_WHY)} [cut]` : why)
   if (reasons.size > MOST_REASONS) reasons.delete(reasons.keys().next().value!)
 }
-const whyOf = (e: Asked) => reasons.get(callOf(e.tool_name, e.agent_id ?? '', e.tool_input)) ?? (e.tool_name === 'AskUserQuestion' ? '' : UNKNOWN)
+const whyOf = (e: Asked) => reasons.get(callOf(e.tool_name, e.agent_id ?? '', e.tool_input)) ?? UNKNOWN
 
 /** This call was allowed, so its dialog is over, whoever allowed it. */
 export function allowed(tool: string, agent: string, e: Record<string, unknown>) {
@@ -113,7 +113,8 @@ function decided(tool: string, input: Record<string, unknown>, answer: string): 
   const q = questionOf(tool, input)
   if (q) return q.options.some(o => o.label === answer) ? { behavior: 'allow', updatedInput: { questions: input.questions, answers: { [q.question]: answer } } } : null
   if (answer === YES) return { behavior: 'allow' }
-  return answer === NO ? { behavior: 'deny', message: 'The owner said No in the coordinator.' } : null
+  // As a No in its window: the turn stops, so nothing that was to come after this call goes on by itself.
+  return answer === NO ? { behavior: 'deny', message: 'The owner said No in the coordinator.', interrupt: true } : null
 }
 
 /** After a turn that needed the owner, in this window: which words the coordinator's pane shows, among others that no pane shows. */
