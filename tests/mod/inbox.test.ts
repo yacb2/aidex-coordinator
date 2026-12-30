@@ -12,7 +12,7 @@ const ID = 'a'.repeat(32)
 const SESSION = '11111111-2222-4333-8444-555555555555'
 const who = (kind: string) => ({ kind, name: kind === 'coordinator' ? 'coordinator' : 'shop#40', coordinator: 'coordinator', events: EVENTS, todo: false, tags: '', inbox: F })
 const raw = (key: string, more: Partial<Request> = {}) =>
-  rawOf({ id: ID, session: SESSION, name: 'AC-12', agent: '', folder: '/w', key, tool: 'Bash', input: { command: 'git push' }, ...more })
+  rawOf({ id: ID, session: SESSION, name: 'AC-12', agent: '', why: '', folder: '/w', key, tool: 'Bash', input: { command: 'git push' }, ...more })
 const file = (id = ID) => `${F}/asks/${id}.json`
 
 type Clock = { now: () => number; advance: (ms: number) => Promise<void>; settle: () => Promise<void> }
@@ -627,6 +627,29 @@ test('a Yes in its own window ends the wait: the tool runs, and nothing is asked
   await endTurn($, clock)
   await pass(clock)
   expect(asksNow(w)).toEqual([])
+})
+
+test('what a hook gave as its reason goes with the request of that very call', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const check = (command: string, more = {}) => $.tool.check({ tool: 'Bash', input: { command }, tool_use_id: 't1', ...more } as never)
+  const why = async (command: string, more = {}) => {
+    const before = w.writes.length
+    void dialog($, { tool_input: { command }, ...more })
+    await pass(clock)
+    return JSON.parse(w.writes.slice(before).find(x => x.path.startsWith(`${F}/asks/`) && x.text.includes(command))!.text).why
+  }
+  w.verdict = { decision: 'ask', reason: 'prod guard: a deploy', hook: 'PreToolUse' }
+  expect(await check('deploy one')).toEqual(w.verdict)
+  expect(await why('deploy two')).toBe('')
+  expect(await why('deploy one', { agent_id: 'a1' })).toBe('')
+  expect(await why('deploy one')).toBe('prod guard: a deploy')
+  expect(await why('deploy one')).toBe('') // said once, for one call
+  w.verdict = { decision: 'ask', reason: 'touch needs approval' } // the engine's own
+  await check('touch x')
+  expect(await why('touch x')).toBe('')
+  w.verdict = { decision: 'ask', reason: 'x'.repeat(2000), hook: 'PreToolUse' }
+  await check('deploy three')
+  expect((await why('deploy three')).length).toBeLessThan(420)
 })
 
 test('a hook beneath that denies has the last word, and nothing is asked in the pane', async ($, on) => {

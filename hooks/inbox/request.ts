@@ -1,13 +1,13 @@
 import * as ed from './noble-ed25519/index.js'
 
 /** What a worker waits for. The text of this object, `raw`, is what the pane draws and what the coordinator signs. */
-export type Request = { id: string; session: string; name: string; agent: string; folder: string; key: string; tool: string; input: Record<string, unknown> }
+export type Request = { id: string; session: string; name: string; agent: string; why: string; folder: string; key: string; tool: string; input: Record<string, unknown> }
 /** A request as the pane draws it. No `options`: it cannot be shown whole, or its worker does not trust this coordinator. */
 export type Drawn = { id: string; raw: string; session: string; key: string; title: string; lines: string[]; options: string[] }
 
 export const NO = 'No'
 export const YES = 'Yes, this once'
-const FIELDS = ['id', 'session', 'name', 'agent', 'folder', 'key', 'tool', 'input']
+const FIELDS = ['id', 'session', 'name', 'agent', 'why', 'folder', 'key', 'tool', 'input']
 const LONGEST_LABEL = 40
 // Each try at a key with words that look like others costs a digest of this many bytes, this many times.
 const ROUNDS = 32
@@ -85,14 +85,14 @@ export function draw(raw: string, publicKey: string, width: number, rowsLeft: nu
     return null
   }
   if (!/^[0-9a-f]{32}$/.test(r.id) || !/^[0-9a-f-]{36}$/.test(r.session) || !/^([0-9a-f]{64})?$/.test(r.key)) return null
-  if (typeof r.name !== 'string' || typeof r.agent !== 'string' || typeof r.folder !== 'string' || typeof r.tool !== 'string' || !r.input || typeof r.input !== 'object' || Array.isArray(r.input)) return null
+  if (typeof r.name !== 'string' || typeof r.agent !== 'string' || typeof r.why !== 'string' || typeof r.folder !== 'string' || typeof r.tool !== 'string' || !r.input || typeof r.input !== 'object' || Array.isArray(r.input)) return null
   if (!isTaken(r.tool, r.input)) return null
   if (Object.keys(r.input).some(k => plain(k) !== k)) return null
   const q = questionOf(r.tool, r.input)
   const body = q
     ? [...(q.header ? [`header: ${q.header}`] : []), `question: ${q.question}`, ...q.options.map(o => `- ${o.label}: ${o.description ?? ''}`)]
     : Object.entries(r.input).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
-  const head = [`from: ${r.name} (${r.session.slice(0, 8)})`, ...(r.agent ? [`subagent: ${r.agent}`] : []), `folder: ${r.folder}`, `tool: ${r.tool}`]
+  const head = [`from: ${r.name} (${r.session.slice(0, 8)})`, ...(r.agent ? [`subagent: ${r.agent}`] : []), `folder: ${r.folder}`, `tool: ${r.tool}`, ...(r.why ? [`why a hook asks: ${r.why}`] : [])]
   const lines = [...head.flatMap(f => rows(f, width, false)), ...body.flatMap(f => rows(f, width))]
   const labels = q ? q.options.map(o => o.label) : [NO, YES]
   const isWhole = lines.length + 1 <= rowsLeft && labels.every(l => plain(l) === l && l.length <= LONGEST_LABEL) && labels.reduce((n, l) => n + l.length + 5, 0) <= width

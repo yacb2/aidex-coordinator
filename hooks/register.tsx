@@ -5,7 +5,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { answer, begin, forget, look, merged, placed, publicKeyOf, show as showKey, shownWords } from './inbox/coordinator'
 import { draw } from './inbox/request'
-import { allowed, begun, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
+import { allowed, askedByHook, begun, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Going, Kind, Progress, Section } from './pane/board'
 import { clean, linkLabel, webHref, wrapItems } from './pane/text'
@@ -576,6 +576,14 @@ export const register: Register = on => {
     } finally {
       ended(wait)
     }
+  })
+
+  // It decides nothing: what a hook beneath asks is always put to the owner, and here only its reason is kept for the pane.
+  on('tool.check', async ($, e, next) => {
+    const out = await next(e)
+    if (known?.kind === 'worker' && known.inbox && out.decision === 'ask' && out.hook === 'PreToolUse' && out.reason)
+      askedByHook(e.tool, e.agentId ?? '', e.input, out.reason)
+    return out
   })
 
   // Only the engine's own tools that ask often: a hook here turns off, for each tool that it may match, the move of a web call to the

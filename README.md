@@ -78,8 +78,10 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
 - **Buttons only on what can be read.** The requests stand fixed on top, and the rest of the pane scrolls under them. One that does not
   fit there whole is only named, to be answered in its window. A press counts only 1.5 seconds
   after what is there was drawn there, a request that goes leaves its place empty for 10
-  seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
+  seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons.
+  Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.
+- **What a hook of yours asks** says so, with its reason (`why a hook asks:`), and is asked each time, also for a step that the owner has approved in a list.
 - **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text
   that was drawn. The worker's module checks it against its own request. A file that another program writes there answers nothing.
 - **Connecting a worker.** The first line of the pane is always five words made from the key: only that line counts. At the end of a turn that
@@ -92,9 +94,15 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   one session. A hook of yours that denies or blocks has the last word.
 - **When anything fails, the dialog stays in the worker's window**, never a Yes.
 - **What it does not stop:** a worker that changes its own settings or the code of the plugin, a program that types in the owner's terminal, and a text that
-  deceives the owner. The reason that a hook gives for asking is not in the request, so it is not drawn.
+  deceives the owner.
 
 The requests are in `tmp/coordinator-inbox` in Claude Code's folder.
+
+### Several steps with one Yes
+
+There is no list of permissions, and nothing here answers for the owner. A worker puts the steps of one job in one question: each exact command on a line of
+its own, numbered, with "Yes, these N steps" and "No". With auto mode, that answer is the owner's word for those commands, and its check lets them run. What
+is not in the question, and what a hook asks for, is asked by itself. It is auto mode that compares, and a judgement can fail: it is no lock.
 
 ## The watcher
 

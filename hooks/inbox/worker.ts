@@ -4,6 +4,8 @@ import { NO, YES, isSigned, isTaken, newId, newKey, publicOf, questionOf, rawOf,
 
 const POLL_S = '0.4'
 const BEATS = 5 // polls between two signs that this session still waits
+const MOST_WHY = 400
+const MOST_REASONS = 20
 const NONE = 'None of these'
 const QUESTION =
   'To answer this session from the coordinator: which five words are after "This coordinator:", the first line of the pane in the coordinator\'s window? Scroll it to its top and look only at that line. One letter that differs means none of these.'
@@ -44,7 +46,7 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
   if (trusted !== shown) isPairDue = true
   const key = trusted
   const id = newId()
-  const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', folder: e.cwd, key, tool: e.tool_name, input })
+  const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', why: takeWhy(e), folder: e.cwd, key, tool: e.tool_name, input })
   const ask = `${folder}/asks/${id}.json`
   const answer = `${folder}/answers/${id}.json`
   try {
@@ -70,6 +72,18 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
     if (signal.aborted) left.push(ask, answer)
     else for (const file of [ask, answer]) await $.fs.remove(file).catch(() => {})
   }
+}
+
+/** A call that a hook wants the owner to be asked about, and why. The engine tells it before it opens the dialog. */
+const reasons: { tool: string; agent: string; input: string; why: string }[] = []
+export function askedByHook(tool: string, agent: string, input: unknown, why: string) {
+  reasons.push({ tool, agent, input: JSON.stringify(input), why: why.length > MOST_WHY ? `${why.slice(0, MOST_WHY)} [cut]` : why })
+  if (reasons.length > MOST_REASONS) reasons.shift()
+}
+function takeWhy(e: Asked): string {
+  const input = JSON.stringify(e.tool_input)
+  const at = reasons.findLastIndex(r => r.tool === e.tool_name && r.agent === (e.agent_id ?? '') && r.input === input)
+  return at < 0 ? '' : reasons.splice(at, 1)[0]!.why
 }
 
 /** This call was allowed, so its dialog is over, whoever allowed it. */
