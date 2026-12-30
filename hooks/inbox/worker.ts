@@ -72,7 +72,7 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
   }
 }
 
-/** This call runs, so its dialog is over, whoever allowed it. */
+/** This call has run, so its dialog is over, whoever allowed it. */
 export function allowed(tool: string, agent: string, e: Record<string, unknown>) {
   for (const w of waits) {
     const isIt = tool === 'AskUserQuestion' || Object.entries(w.input).every(([k, v]) => JSON.stringify(v) === JSON.stringify(e[k]))

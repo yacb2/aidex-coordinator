@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { answer, begin, look, placed, publicKeyOf, show as showKey, shownWords } from './inbox/coordinator'
+import { answer, begin, look, merged, placed, publicKeyOf, show as showKey, shownWords } from './inbox/coordinator'
 import { draw } from './inbox/request'
 import { allowed, begun, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
@@ -26,6 +26,7 @@ const NOTICE_TIMEOUT_MS = 90_000 // above what notice.py gives the bridge
 const KNOWN_ASKED = 60 // of the sessions the pane ever saw, the latest
 const SAID_AT_ONCE = 10
 const INBOX_MS = 1_000
+const BOARD_ROWS = 5 // what the requests leave to the rest of the pane, at least
 const CONNECT_MS = 300 // once the turn is over: a question of ours never opens over another dialog
 const DRAFT_MS = 60_000 // attend.py believes what was said in the last three minutes
 const SHOW_MS = 150_000 // a parked session has a minute to come up before its window opens
@@ -394,7 +395,7 @@ async function openPane($: EngineInterface, self: Who) {
     })
   }
   void $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })
-  if (self.inbox) await openInbox($, self.inbox)
+  if (self.inbox) void apart($, openInbox($, self.inbox))
   $.clock.every(SESSIONS_MS, () => void apart($, tick('sessions', () => readSessions($))))
   $.clock.every(DAY_MS, () => {
     void apart($, tick('day', () => readDay($)))
@@ -411,9 +412,9 @@ async function openPane($: EngineInterface, self: Who) {
 async function openInbox($: EngineInterface, folder: string) {
   await update($, requests, () => []) // what an earlier process drew was for another key
   await begin()
-  await claimInbox($, folder)
   $.clock.every(INBOX_MS, () => void apart($, tick('inbox', () => readInbox($, folder))))
   $.clock.every(SESSIONS_MS, () => void apart($, tick('claim', () => claimInbox($, folder))))
+  await claimInbox($, folder)
 }
 
 async function claimInbox($: EngineInterface, folder: string) {
@@ -424,7 +425,7 @@ async function claimInbox($: EngineInterface, folder: string) {
 async function readInbox($: EngineInterface, folder: string) {
   const before = await read($, requests)
   const after = await look($, folder, before)
-  if (after !== before) await update($, requests, () => after)
+  if (after !== before) await update($, requests, now => merged(after, now))
 }
 
 /** The only place that opens an address, and only a web one. */
@@ -488,6 +489,10 @@ async function showSession($: EngineInterface, session: string, isParked: boolea
 
 const reportAs = (self: Who, event: string, body: string) => `[${self.name}] ${ownName(self.events, event)}: ${body}`
 
+function hasRun(e: { tool_name: string; tool_input: unknown; agent_id?: string }) {
+  if (known?.kind === 'worker' && known.inbox) allowed(e.tool_name, e.agent_id ?? '', (e.tool_input ?? {}) as Record<string, unknown>)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // Not awaited: the first prompt waits for this hook.
@@ -539,13 +544,13 @@ export const register: Register = on => {
 
   // Any failure leaves the dialog where it is, in this window: never a Yes.
   on('classic.PermissionRequest', async ($, e, next) => {
+    const self = known // not asked for here: a session of no kind would ask again at each dialog
+    if (self?.kind !== 'worker' || !self.inbox) return next(e)
     const wait = begun(e)
     try {
       const beneath = await next(e)
       if (beneath.decision || beneath.block || beneath.preventContinuation) return beneath // a hook beneath has the last word
       try {
-        const self = await identify($)
-        if (self?.kind !== 'worker' || !self.inbox) return beneath
         const { name } = await askAgain($) // it may have another name by now
         const decision = typeof name === 'string' ? await waitForAnswer($, e, name, self.inbox, next.signal, wait) : null
         if (decision !== null) return { decision }
@@ -558,8 +563,13 @@ export const register: Register = on => {
     }
   })
 
-  on('tool.run', ($, e, next) => {
-    allowed(e.tool, e.agentId ?? '', e as unknown as Record<string, unknown>)
+  // Not `tool.run`, which comes sooner: a hook there on every tool turns off the move of a call to the background, in every session.
+  on('classic.PostToolUse', ($, e, next) => {
+    hasRun(e)
+    return next(e)
+  })
+  on('classic.PostToolUseFailure', ($, e, next) => {
+    hasRun(e)
     return next(e)
   })
 
@@ -891,21 +901,26 @@ export const register: Register = on => {
         )}
       </Box>
     )
-    // First in the pane, so that the row of each one is known: buttons only on what shows whole between the pane's edges. The words are there
+    // Fixed at the top, over a board that scrolls by itself: the engine moves its window with no drawing that says so, and here it has nothing
+    // to move. A request has a place only if it fits whole; inline none has one, for there the frame grows with the board. The words are there
     // always, on the first line: a worker asks for them when nothing waits any more, and no text of others may stand in for them.
     const asked = known?.inbox ? await read($, requests) : []
     const { offset, bodyRows } = e.props.scroll
-    // Inline, the frame grows with what is under the requests, and they move with no drawing that says so.
+    const room = e.props.placement === 'inline' ? 0 : bodyRows - BOARD_ROWS
+    const isAtTop = e.surface === 'terminal' || offset === 0 // the others scroll the whole tree
     let top = 2
+    const unplaced: string[] = []
     const inbox = asked.flatMap(({ raw, end }) => {
       const r = draw(raw, publicKeyOf(), e.props.bodyColumns - 3, bodyRows)
       if (r === null) return []
-      const from = top
+      if (top + r.lines.length + 2 > room) {
+        if (end === '') unplaced.push(`${r.title}, ${r.lines.length} lines: answer it in its window.`)
+        return []
+      }
       top += r.lines.length + 2
-      const isWhole = e.props.placement !== 'inline' && from >= offset && top - 1 <= offset + bodyRows
-      return [{ ...r, end, options: isWhole && end === '' ? r.options : [] }]
+      return [{ ...r, end, options: isAtTop && end === '' ? r.options : [] }]
     })
-    if (known?.inbox) placed(e.surface, JSON.stringify([offset, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines.length, r.options])]), now)
+    if (known?.inbox) placed(e.surface, JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines.length, r.options])]), now)
     const settle = async (r: (typeof inbox)[number], option: string) => {
       if (!(await answer($, known!.inbox!, e.surface, r.id, r.raw, option))) $.ui.toast('The pane had just changed: look at it and press again.')
       else {
@@ -917,7 +932,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         <Text dimColor wrap="truncate-end">{`This coordinator: ${shownWords()}`}</Text>
         {inbox.length > 0 && (
-          <Text bold color="warning" wrap="truncate-end">{ruled(` YOUR ANSWER IS NEEDED  ${inbox.filter(r => r.end === '').length}  `)}</Text>
+          <Text bold color="warning" wrap="truncate-end">{ruled(` YOUR ANSWER IS NEEDED  ${asked.filter(a => a.end === '').length}  `)}</Text>
         )}
         {inbox.map(r => (
           <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
@@ -932,7 +947,7 @@ export const register: Register = on => {
               </Box>
             ) : (
               <Text color="warning" wrap="truncate-end">
-                {r.end !== '' ? ' ' : r.key === publicKeyOf() ? 'No buttons here: scroll it whole into a pane beside the chat, or answer it in its window.' : 'Not connected: answer it in its window.'}
+                {r.end !== '' ? ' ' : r.key === publicKeyOf() ? 'No buttons here: scroll to the top, or answer it in its window.' : 'Not connected: answer it in its window.'}
               </Text>
             )}
           </Box>
@@ -943,9 +958,11 @@ export const register: Register = on => {
     // Inline, the frame fits the tree: there is no foot to push the block to.
     const height = b.status !== null && e.props.placement !== 'inline' ? e.props.scroll.bodyRows : undefined
 
-    return (
-      <Box flexDirection="column" paddingX={1} minHeight={height}>
-        {inboxRows}
+    const rest = (minHeight: number | undefined, paddingX: 0 | 1) => (
+      <Box flexDirection="column" paddingX={paddingX} minHeight={minHeight}>
+        {unplaced.map(line => (
+          <Text color="warning" wrap="truncate-end">{line}</Text>
+        ))}
         <Box flexDirection="column" paddingLeft={1}>
           {[...v.notices, ...missed].map(notice => (
             <Text color="warning">{notice}</Text>
@@ -981,6 +998,16 @@ export const register: Register = on => {
         </Box>
         {b.status !== null && <Box flexGrow={1} />}
         {b.status !== null && footer(b.status)}
+      </Box>
+    )
+    if (!known?.inbox) return rest(height, 1)
+    const fixed = inbox.length > 0 ? top : 1
+    return (
+      <Box flexDirection="column" paddingX={1}>
+        {inboxRows}
+        <Box flexDirection="column" overflowY="scroll">
+          {rest(height === undefined ? undefined : Math.max(0, height - fixed), 0)}
+        </Box>
       </Box>
     )
   })

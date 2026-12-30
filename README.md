@@ -75,7 +75,8 @@ all of that name share one folder.
 Off unless the profile has `"inbox": true`. Then each permission dialog and each question with one choice of a worker is also drawn on top of the
 coordinator's pane, whole: the session, its folder, the tool and every field. The owner answers it there or in the worker's window; the first answer counts.
 
-- **Buttons only on what can be read.** A request that does not show whole between the edges of the pane has none. A press counts only 1.5 seconds
+- **Buttons only on what can be read.** The requests stand fixed on top, and the rest of the pane scrolls under them. One that does not
+  fit there whole is only named, to be answered in its window. A press counts only 1.5 seconds
   after what is there was drawn there, a request that goes leaves its place empty for 10
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.

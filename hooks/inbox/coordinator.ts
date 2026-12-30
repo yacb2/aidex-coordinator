@@ -56,10 +56,10 @@ export async function look($: EngineInterface, folder: string, before: Asked[]):
   const listed = await $.fs.list(`${folder}/asks`).catch(() => null)
   if (listed === null && before.length > 0) return before
   const files = (listed ?? []).filter(isOurs)
+  const isJudged = now - awakeAt >= JUMP_MS
   const old = files.filter(f => Math.abs(now - f.mtimeMs) > GONE_MS).map(f => `asks/${f.name}`)
   for (const f of (await $.fs.list(`${folder}/answers`).catch(() => [])).filter(isOurs)) if (Math.abs(now - f.mtimeMs) > GONE_MS) old.push(`answers/${f.name}`)
-  for (const name of old) await $.fs.remove(`${folder}/${name}`).catch(() => {})
-  const isJudged = now - awakeAt >= JUMP_MS
+  if (isJudged) for (const name of old) await $.fs.remove(`${folder}/${name}`).catch(() => {})
   const here = new Set(files.map(f => f.name.slice(0, 32)))
   const waiting = files.filter(f => f.size <= MOST_BYTES && Math.abs(now - f.mtimeMs) < STALE_MS).sort((a, b) => a.mtimeMs - b.mtimeMs).map(f => f.name.slice(0, 32))
   let all = before.map(a => {
@@ -80,6 +80,9 @@ export async function look($: EngineInterface, folder: string, before: Asked[]):
   all = trimmed(all, now)
   return all.length === before.length && all.every((a, i) => a.raw === before[i]!.raw && a.end === before[i]!.end) ? before : all
 }
+
+/** The list that was looked up, with what was pressed meanwhile: an answer is never undone. */
+export const merged = (looked: Asked[], now: Asked[]) => looked.map(a => now.find(n => n.raw === a.raw && n.end !== '') ?? a)
 
 /** Each drawing says what is in which place; the lock of a press starts anew when that changed. */
 export function placed(surface: string, layout: string, now: number) {

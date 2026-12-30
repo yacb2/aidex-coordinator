@@ -3,7 +3,7 @@ import * as ed from './noble-ed25519/index.js'
 /** What a worker waits for. The text of this object, `raw`, is what the pane draws and what the coordinator signs. */
 export type Request = { id: string; session: string; name: string; agent: string; folder: string; key: string; tool: string; input: Record<string, unknown> }
 /** A request as the pane draws it. No `options`: it cannot be shown whole, or its worker does not trust this coordinator. */
-export type Drawn = { id: string; raw: string; session: string; key: string; lines: string[]; options: string[] }
+export type Drawn = { id: string; raw: string; session: string; key: string; title: string; lines: string[]; options: string[] }
 
 export const NO = 'No'
 export const YES = 'Yes, this once'
@@ -96,5 +96,6 @@ export function draw(raw: string, publicKey: string, width: number, rowsLeft: nu
   const lines = [...head.flatMap(f => rows(f, width, false)), ...body.flatMap(f => rows(f, width))]
   const labels = q ? q.options.map(o => o.label) : [NO, YES]
   const isWhole = lines.length + 1 <= rowsLeft && labels.every(l => plain(l) === l && l.length <= LONGEST_LABEL) && labels.reduce((n, l) => n + l.length + 5, 0) <= width
-  return { id: r.id, raw, session: r.session, key: r.key, lines, options: isWhole && r.key === publicKey ? labels : [] }
+  const title = `${plain(r.name).slice(0, 40)} (${r.session.slice(0, 8)})`
+  return { id: r.id, raw, session: r.session, key: r.key, title, lines, options: isWhole && r.key === publicKey ? labels : [] }
 }

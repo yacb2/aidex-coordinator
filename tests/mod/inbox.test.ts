@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
+import { begin, look, publicKeyOf } from '../../hooks/inbox/coordinator'
 import { isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
 import type { Request } from '../../hooks/inbox/request'
 import { EVENTS, PANE, report, screen, start, world } from './world'
@@ -44,8 +45,38 @@ const endTurn = async ($: Engine, clock: Clock) => {
 test('with the switch off nothing is read, written or drawn, and a dialog stays in its window', async ($, on) => {
   const { w, clock } = world(on, 'worker', { files: { [`${F}/public`]: 'ab'.repeat(32) } })
   await start($, clock)
+  const runs = w.runs.length
   expect(await dialog($)).toEqual({})
+  expect(await dialog($)).toEqual({})
+  expect(w.runs.length).toBe(runs)
   expect(w.writes.filter(x => x.path.startsWith(F))).toEqual([])
+})
+
+test('a session of no kind asks for nothing at its dialogs', async ($, on) => {
+  const { w, clock } = world(on, 'worker', { who: { kind: 'none', reason: 'no name' } })
+  await start($, clock)
+  const runs = w.runs.length
+  for (let i = 0; i < 3; i++) expect(await dialog($)).toEqual({})
+  expect(w.runs.length).toBe(runs)
+})
+
+test('with the switch off the pane of a coordinator has no line of the inbox and no box of its own', async ($, on) => {
+  const { clock } = world(on, 'coordinator', { who: { ...who('coordinator'), inbox: '' } })
+  await start($, clock)
+  await pass(clock, 3000)
+  const { ui, text } = await screen($)
+  expect(text).not.toContain('This coordinator')
+  expect((await ui.findAll({ type: 'Box' })).filter(b => (b.props as { overflowY?: string } | undefined)?.overflowY)).toEqual([])
+})
+
+test('a public key that cannot be written does not stop the pane', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { who: who('coordinator'), writesFail: true })
+  await start($, clock)
+  const sweeps = () => w.runs.filter(a => a[3] === 'data' && a[4] === 'sessions').length
+  await pass(clock, 2000)
+  const before = sweeps()
+  await pass(clock, 61_000)
+  expect(sweeps()).toBeGreaterThan(before)
 })
 
 test('the words are the first line always, whatever a report says, and nothing else is there with nothing asked', async ($, on) => {
@@ -135,16 +166,25 @@ test('a full list takes no new request, and moves none', async ($, on) => {
   await pass(clock)
   for (let n = 2; n <= 20; n++) put(n)
   await pass(clock)
-  const row = async () => (await screen($)).text.split('\n').indexOf('| command: echo 20.')
-  const before = await row()
-  expect(before).toBeGreaterThan(-1)
+  const rows = async () => {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 200 } } })
+    const out = (await ui.findAll({ type: 'Text' })).map(x => x.text)
+    const buttons = (await ui.findAll({ type: 'Button' })).filter(x => x.key?.startsWith('inbox:')).length
+    await ui.unmount()
+    // Each request has its lines and one row more: two buttons, or an empty line in their place.
+    const at = out.indexOf('| command: echo 20.')
+    return { out, row: at + out.slice(0, at).filter(l => l.startsWith('| command')).length, buttons }
+  }
+  const before = await rows()
+  expect(before.buttons).toBe(40)
   delete w.files[file(id(1))]
   put(21)
   await pass(clock, 3000)
-  const { text } = await screen($)
-  expect(text).not.toContain('echo 21.')
-  expect(text).toContain('Withdrawn')
-  expect(text.split('\n').filter(l => l.startsWith('| command')).length).toBe(19)
+  const after = await rows()
+  expect(after.buttons).toBe(38)
+  expect(after.out.join()).not.toContain('echo 21.')
+  expect(after.out.join()).toContain('Withdrawn')
+  expect(after.row).toBe(before.row)
 })
 
 test('a new request goes under the place of the last one that has just gone', async ($, on) => {
@@ -166,7 +206,7 @@ test('a pane that moves by itself, over the prompt, has no buttons', async ($, o
   await pass(clock)
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'inline' } })
   expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('inbox:'))).toEqual([])
-  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join()).toContain('No buttons here')
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join()).toContain('AC-12 (11111111), 4 lines: answer it in its window.')
   await ui.unmount()
 })
 
@@ -248,9 +288,69 @@ test('only old files with a name of ours are taken away', async ($, on) => {
     w.files[path] = '{}'
     w.times[path] = clock.now() - 700_000
   }
-  await pass(clock, 2000)
+  await pass(clock, 8000)
   expect(mine.map(p => w.files[p])).toEqual([undefined, undefined])
   expect(others.map(p => w.files[p])).toEqual(['{}', '{}'])
+})
+
+test('the requests stand over a board that scrolls by itself', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  const { ui } = await screen($)
+  const boxes = (await ui.findAll({ type: 'Box' })).filter(b => (b.props as { overflowY?: string } | undefined)?.overflowY === 'scroll')
+  expect(boxes).toHaveLength(1)
+  expect(boxes[0]!.text).not.toContain('git push')
+  expect(boxes[0]!.text).toContain('working 0')
+})
+
+test('a very long request is one line of the board', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key, { input: { command: 'a\n'.repeat(20_000) } })
+  await pass(clock)
+  const { text, buttons } = await screen($)
+  expect(text).toContain('AC-12 (11111111), 20004 lines: answer it in its window.')
+  expect(buttons.filter(b => b.key?.startsWith('inbox:'))).toEqual([])
+})
+
+test('an answer pressed while the folder is read is not undone', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  w.files[file(B)] = raw(key, { id: B })
+  await pass(clock, 1500)
+  const again = await screen($)
+  w.files[file('c'.repeat(32))] = raw(key, { id: 'c'.repeat(32) })
+  w.listWaits = [3000]
+  await pass(clock, 2000)
+  await again.ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(true)
+  await pass(clock, 4000)
+  expect((await screen($)).text).toContain(`You answered: ${YES}`)
+})
+
+test('after a sleep of an hour nothing that still waits is taken away', async () => {
+  await begin()
+  let now = 5_000_000
+  let at = now
+  const removed: string[] = []
+  const text = raw(publicKeyOf())
+  const $ = {
+    clock: { now: async () => now },
+    fs: {
+      list: async (path: string) => (path.endsWith('/asks') ? [{ name: `${ID}.json`, kind: 'file', size: text.length, mtimeMs: at, isLink: false }] : []),
+      read: async () => text,
+      remove: async (path: string) => void removed.push(path),
+    },
+  } as never
+  const first = await look($, F, [])
+  expect(first).toHaveLength(1)
+  now += 3_600_000
+  expect(await look($, F, first)).toBe(first)
+  now += 3000
+  at = now // its worker writes it again
+  expect(await look($, F, first)).toBe(first)
+  expect(removed).toEqual([])
 })
 
 test('a worker that is not connected has no buttons', async ($, on) => {
@@ -273,7 +373,7 @@ test('a changed public key is put back, but not by a coordinator that has a succ
   expect(w.files[`${F}/public`]).toBe('cd'.repeat(32))
 })
 
-test('what does not show whole between the edges of the pane has no buttons', async ($, on) => {
+test('what does not fit whole over the board has no buttons', async ($, on) => {
   const { w, clock, key } = await coordinator($, on)
   w.files[file()] = raw(key)
   await pass(clock)
@@ -283,10 +383,9 @@ test('what does not show whole between the edges of the pane has no buttons', as
     await ui.unmount()
     return n
   }
-  expect(await buttons(0, 7)).toBe(2) // the title, the words, four lines and the buttons
-  expect(await buttons(0, 6)).toBe(0)
-  expect(await buttons(2, 7)).toBe(2)
-  expect(await buttons(3, 7)).toBe(0)
+  expect(await buttons(0, 13)).toBe(2) // the words, the title, four lines, the buttons, an empty line, and five for the board
+  expect(await buttons(0, 12)).toBe(0)
+  expect(await buttons(9, 13)).toBe(2) // that is where the board stands, not the requests
 })
 
 async function connected($: Engine, on: On) {
@@ -357,18 +456,17 @@ test('a text that is no option of the question answers nothing', async ($, on) =
 
 const asksNow = (w: { files: Record<string, string> }) => Object.keys(w.files).filter(p => p.startsWith(`${F}/asks/`))
 
-test('a Yes in its own window ends the wait: the tool runs, and nothing is asked in the pane any more', async ($, on) => {
+test('a Yes in its own window ends the wait: the tool has run, and nothing is asked in the pane any more', async ($, on) => {
   const { w, clock } = await connected($, on)
   void dialog($)
   void dialog($, { tool_input: { command: 'ls' } })
   void dialog($, question)
   await pass(clock)
   expect(asksNow(w)).toHaveLength(3)
-  await $.tool.run({ tool: 'Bash', command: 'git push', toolUseId: 't1' } as never)
+  await $.classic.PostToolUse({ tool_name: 'Bash', tool_input: { command: 'git push' } } as never)
   await pass(clock)
   expect(asksNow(w).map(p => JSON.parse(w.files[p]!).input.command)).toEqual(['ls', undefined])
-  // Nothing beneath the mod answers this one in a test; the mod has heard it by then.
-  await $.tool.run({ tool: 'AskUserQuestion', questions, answers: { 'Which?': 'A' }, toolUseId: 't2' } as never).catch(() => {})
+  await $.classic.PostToolUse({ tool_name: 'AskUserQuestion', tool_input: { questions, answers: { 'Which?': 'A' } } } as never)
   await pass(clock)
   expect(asksNow(w)).toHaveLength(1)
   await endTurn($, clock)
@@ -403,7 +501,7 @@ test('a dialog that was allowed before the pane heard of it is never asked there
   w.whoWaits = 2000
   void dialog($)
   await pass(clock)
-  await $.tool.run({ tool: 'Bash', command: 'git push' } as never)
+  await $.classic.PostToolUse({ tool_name: 'Bash', tool_input: { command: 'git push' } } as never)
   const before = w.writes.length
   await pass(clock, 5000)
   expect(w.writes.slice(before).filter(x => x.path.startsWith(`${F}/asks/`))).toEqual([])
