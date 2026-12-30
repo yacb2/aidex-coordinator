@@ -128,7 +128,7 @@ test('a press counts only some time after what is drawn was drawn there', async 
   await press($, clock, ID, 1000)
   expect(signed(w, ID)).toBe(false)
   expect(w.toasts.join()).toContain('press again')
-  await press($, clock, ID, 1000)
+  await press($, clock, ID, 1600)
   expect(signed(w, ID)).toBe(true)
 })
 
@@ -371,16 +371,132 @@ test('a pane that was behind another one is drawn anew, and starts the lock anew
   await (await view($, 40)).ui.unmount()
   w.isBehind = true
   await pass(clock, 5000)
-  expect(w.redraws).toBe(0)
+  const before = w.redraws
   w.isBehind = false
   await pass(clock)
-  expect(w.redraws).toBe(1)
+  expect(w.redraws).toBe(before + 1)
   const again = await view($, 40)
   await again.ui.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(false)
   await pass(clock, 1600)
   await again.ui.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(true)
+})
+
+/** One drawing that stays mounted, so that nothing but the engine's own steps draws it anew. */
+async function drawnFor($: Engine, on: On, ms: number) {
+  const out = await coordinator($, on)
+  out.w.files[file()] = raw(out.key)
+  await pass(out.clock)
+  const { ui } = await view($, 40)
+  await pass(out.clock, ms)
+  let drawn = out.w.redraws
+  const yes = async (id = ID) => {
+    if (out.w.redraws > drawn) await ui.redraw() // the world beneath only counts what the engine would draw anew
+    drawn = out.w.redraws
+    await ui.press({ key: `inbox:${id}:${YES}` })
+    return signed(out.w, id)
+  }
+  return { ...out, ui, yes }
+}
+
+test('a pane that was behind another one for a moment starts the lock anew', async ($, on) => {
+  const { w, clock, yes } = await drawnFor($, on, 3000)
+  w.isBehind = true
+  await clock.advance(300)
+  w.isBehind = false
+  await clock.advance(300)
+  expect(await yes()).toBe(false)
+  await pass(clock, 1600)
+  expect(await yes()).toBe(true)
+})
+
+test('a folder that does not answer hides no change of tab', async ($, on) => {
+  const { w, clock, yes } = await drawnFor($, on, 3000)
+  w.listWaits = [600_000]
+  await pass(clock, 2000)
+  w.isBehind = true
+  await pass(clock, 50_000)
+  expect(await yes()).toBe(false)
+  w.isBehind = false
+  await pass(clock, 300)
+  expect(await yes()).toBe(false)
+  await pass(clock, 1600)
+  expect(await yes()).toBe(true)
+})
+
+test('a press that comes before the first look at a pane that is back does not count', async ($, on) => {
+  const { w, clock, yes, ui } = await drawnFor($, on, 3000)
+  w.isBehind = true
+  await pass(clock, 1000)
+  await ui.redraw() // drawn while it is behind
+  await pass(clock, 5000)
+  w.isBehind = false
+  expect(await yes()).toBe(false)
+})
+
+test('a second screen that went and came back starts the lock anew, with the first one there all the time', async ($, on) => {
+  const { w, clock } = await drawnFor($, on, 0)
+  const desktop = () => $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  await (await desktop()).unmount()
+  await pass(clock, 600_000)
+  const back = await desktop()
+  await back.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(false)
+  await pass(clock, 1600)
+  await back.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(true)
+})
+
+for (const [name, jump] of [['a computer that slept right after a drawing', 3_600_000], ['a clock that was set back', -60_000]] as const) {
+  test(`${name} starts the lock anew`, async ($, on) => {
+    const { w, clock, yes } = await drawnFor($, on, jump > 0 ? 0 : 3000)
+    if (jump > 0) await clock.advance(300)
+    w.jump = jump
+    expect(await yes()).toBe(false)
+    await clock.advance(300) // the first look since
+    expect(await yes()).toBe(false)
+    await pass(clock, 1600)
+    expect(await yes()).toBe(true)
+  })
+}
+
+test('a key held down never answers, and one press after it does', async ($, on) => {
+  const { w, clock, key, yes, ui } = await drawnFor($, on, 2000)
+  w.files[file(B)] = raw(key, { id: B })
+  await until(clock, () => w.files[file(B)] !== undefined)
+  await pass(clock, 1100)
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.key?.startsWith(`inbox:${B}`))).toBe(true)
+  for (let i = 0; i < 40; i++) {
+    expect(await yes(B)).toBe(false)
+    await clock.advance(100)
+  }
+  await pass(clock, 1600)
+  expect(await yes(B)).toBe(true)
+})
+
+test('a board that is drawn anew all the time still lets a request be answered', async ($, on) => {
+  const { clock, yes } = await drawnFor($, on, 1000)
+  for (let i = 0; i < 5; i++) {
+    await $.session.receive(report('AC-12', `[AC-12] UPDATE: step ${i}`) as never)
+    await pass(clock, 600)
+  }
+  expect(await yes()).toBe(true)
+})
+
+test('with the switch off since, no press counts and the pane says so', async ($, on) => {
+  const { w, clock, yes, ui } = await drawnFor($, on, 3000)
+  w.who = { ...who('coordinator'), inbox: '' }
+  expect(await yes()).toBe(false)
+  expect(w.toasts.join()).toContain('switched off')
+  await pass(clock, 31_000)
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join()).not.toContain('git push')
+})
+
+test('a switch that cannot be read counts as off', async ($, on) => {
+  const { w, yes } = await drawnFor($, on, 3000)
+  w.who = 'fails'
+  expect(await yes()).toBe(false)
 })
 
 test('a request that waits keeps the empty places above it, for as long as it waits', async ($, on) => {
@@ -685,6 +801,17 @@ test('the words are not asked over a turn that began meanwhile, but after it', a
   expect(w.asked).toEqual([])
   await endTurn($, clock)
   await until(clock, () => w.asked.length === 1)
+})
+
+test('a worker that was open when the switch went off asks nothing in the pane any more', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  w.who = { ...who('worker'), inbox: '' }
+  const before = w.writes.length
+  let got: unknown = null
+  void dialog($).then(d => (got = d))
+  await pass(clock, 3000)
+  expect(w.writes.length).toBe(before)
+  expect(got).toEqual({})
 })
 
 test('a failure leaves the dialog in its window', async ($, on) => {

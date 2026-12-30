@@ -77,7 +77,8 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
 
 - **Buttons only on what can be read.** The requests stand fixed on top, and the rest of the pane scrolls under them. One that does not
   fit there whole is only named, to be answered in its window. A press counts only 1.5 seconds
-  after what is there was drawn there, a request that goes leaves its place empty for 10
+  after what is there was drawn there; that time starts anew when the pane comes back from behind another tab, from being closed or from a sleep of the
+  computer, when a screen shows it again, and at each press that came too soon, so a key held down does not answer. A request that goes leaves its place empty for 10
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.
 - **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text
@@ -88,6 +89,10 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   change the key that a worker trusts.
 - **A request that was allowed in the worker's window** leaves the pane when it runs; one of a web tool or of an MCP server, when the turn ends. A press
   there does nothing any more, so the pane says what was sent, not what came of it.
+- **The switch is read again** at each press and at each dialog of a worker: switched off, no press counts and nothing new is written, in open sessions
+  too. Switching it on reaches the sessions that begin after it.
+- **Known limits:** a tab that was in front for less than a quarter of a second is not noticed, nor a pane that moves sideways at the same size. With
+  the pane behind another tab in the terminal, it takes no press from another screen either.
 - **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, and more than three requests of
   one session. A hook of yours that denies or blocks has the last word.
 - **When anything fails, the dialog stays in the worker's window**, never a Yes.

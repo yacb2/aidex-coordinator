@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { answer, begin, forget, look, merged, placed, publicKeyOf, show as showKey, shownWords } from './inbox/coordinator'
+import { answer, begin, forget, look, merged, placed, publicKeyOf, show as showKey, shownWords, sighted } from './inbox/coordinator'
 import { draw } from './inbox/request'
 import { allowed, begun, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
@@ -26,6 +26,7 @@ const NOTICE_TIMEOUT_MS = 90_000 // above what notice.py gives the bridge
 const KNOWN_ASKED = 60 // of the sessions the pane ever saw, the latest
 const SAID_AT_ONCE = 10
 const INBOX_MS = 1_000
+const SIGHT_MS = 250
 const BOARD_ROWS = 5 // what the requests leave to the rest of the pane, at least
 const CONNECT_MS = 300 // once the turn is over: a question of ours never opens over another dialog
 const DRAFT_MS = 60_000 // attend.py believes what was said in the last three minutes
@@ -65,7 +66,6 @@ let sentTags = '{}'
 let tagsAt = 0
 let isKeepFailed = false
 let isKeyUnsaid = false
-let isInSight = true
 const running: Record<string, Promise<void> | undefined> = {}
 const isAskedAgain: Record<string, boolean> = {}
 
@@ -414,6 +414,7 @@ async function openPane($: EngineInterface, self: Who) {
 async function openInbox($: EngineInterface, folder: string) {
   await update($, requests, () => []) // what an earlier process drew was for another key
   await begin()
+  $.clock.every(SIGHT_MS, () => void apart($, tick('sight', () => watchPane($)))) // of its own: the folder may take long to answer
   $.clock.every(INBOX_MS, () => void apart($, tick('inbox', () => readInbox($, folder))))
   $.clock.every(SESSIONS_MS, () => void apart($, tick('claim', () => claimInbox($, folder))))
   await claimInbox($, folder)
@@ -421,7 +422,13 @@ async function openInbox($: EngineInterface, folder: string) {
 
 async function claimInbox($: EngineInterface, folder: string) {
   const self = await askAgain($)
-  if (self.kind !== 'coordinator' || self.coordinator !== self.name) return
+  if (self.kind !== 'coordinator' || known === null) return
+  if (Boolean(self.inbox) !== Boolean(known.inbox)) {
+    known = { ...known, inbox: self.inbox } // the switch was moved since this session began
+    if (!self.inbox) await update($, requests, () => [])
+    $.ui.invalidate('ui.render')
+  }
+  if (!self.inbox || self.coordinator !== self.name) return
   try {
     await showKey($, folder)
     isKeyUnsaid = false
@@ -433,15 +440,12 @@ async function claimInbox($: EngineInterface, folder: string) {
 
 /** Closed, or behind the tab of another pane. When it comes back it is drawn anew, for the lock counts from a drawing. */
 async function watchPane($: EngineInterface) {
-  const wasInSight = isInSight
-  isInSight = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
-  if (isInSight === wasInSight) return // another surface may still draw it
-  forget()
-  if (isInSight) $.ui.invalidate('ui.render')
+  const isShown = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
+  if (sighted(isShown, await $.clock.now())) $.ui.invalidate('ui.render')
 }
 
 async function readInbox($: EngineInterface, folder: string) {
-  await watchPane($)
+  if (!known?.inbox) return
   const before = await read($, requests)
   const after = await look($, folder, before)
   if (after !== before) await update($, requests, now => merged(after, now))
@@ -566,8 +570,8 @@ export const register: Register = on => {
       const beneath = await next(e)
       if (beneath.decision || beneath.block || beneath.preventContinuation) return beneath // a hook beneath has the last word
       try {
-        const { name } = await askAgain($) // it may have another name by now
-        const decision = typeof name === 'string' ? await waitForAnswer($, e, name, self.inbox, next.signal, wait) : null
+        const { kind, name, inbox } = await askAgain($) // it may have another name by now, or the switch may be off
+        const decision = kind === 'worker' && inbox && typeof name === 'string' ? await waitForAnswer($, e, name, inbox, next.signal, wait) : null
         if (decision !== null) return { decision }
       } catch (error) {
         $.ui.log(`aidex-coordinator: this dialog is answered here only: ${why(error)}`)
@@ -940,7 +944,15 @@ export const register: Register = on => {
     })
     if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines.length, r.options])]), now)
     const settle = async (r: (typeof inbox)[number], option: string) => {
-      if (!(await answer($, known!.inbox!, e.surface, r.id, r.raw, option))) $.ui.toast('The pane had just changed: look at it and press again.')
+      const folder = known?.inbox
+      if (!folder) return
+      const isOn = async () => {
+        const self = await askAgain($)
+        return self.kind === 'coordinator' && self.inbox === folder
+      }
+      const did = await answer($, folder, e.surface, r.id, r.raw, option, isOn)
+      if (did === 'early') $.ui.toast('The pane had just changed, or a key was held down: look at it, wait two seconds and press again.')
+      else if (did === 'off') $.ui.toast('Answers from here were switched off, or the switch cannot be read: answer it in its window.')
       else {
         const at = await $.clock.now()
         await update($, requests, all => all.map(a => (a.raw === r.raw ? { ...a, end: `Sent: ${option}`, endedAt: at } : a)))
