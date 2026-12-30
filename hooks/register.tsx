@@ -69,6 +69,7 @@ let pending: string[] = []
 let nextIsOwner = false
 let isFirstTurn = true
 let isDraftFailed = false
+let promptFile: string | null = null
 let drafting: Promise<void> = Promise.resolve()
 
 async function run($: EngineInterface, argv: string[], timeoutMs: number) {
@@ -147,7 +148,8 @@ function identify($: EngineInterface): Promise<Who | null> {
   return asking
 }
 
-/** The first prompt that a worker was opened with, from its file, which is read once; or null when the text is no such pointer. */
+/** The first prompt that a worker was opened with, from its file; or null when the text is no such pointer. The file goes when the turn
+ *  ends: a prompt that is dropped, or a hook that took too long, must not lose it. */
 async function takePrompt($: EngineInterface, text: string): Promise<string | null> {
   const [, name, folder, file] = POINTER.exec(text) ?? []
   if (file === undefined || (await identify($))?.prompts !== folder) return null
@@ -155,7 +157,7 @@ async function takePrompt($: EngineInterface, text: string): Promise<string | nu
     const path = `${folder}/${file}`
     const prompt = await $.fs.read(path)
     if (prompt.split('\n')[0] !== name) return null
-    await $.fs.remove(path)
+    promptFile = path
     return prompt
   } catch (error) {
     $.ui.log(`aidex-coordinator: the first prompt was not read: ${why(error)}`)
@@ -540,6 +542,8 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
+      if (promptFile !== null) void $.fs.remove(promptFile).catch(() => {}) // already gone, or it goes with the old ones
+      promptFile = null
       const isOwed = turn.isOwner && !turn.isReported && !e.isAborted
       turn.isOwner = false
       if (turn.isSuccessor && !turn.isResumed) {

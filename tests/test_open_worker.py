@@ -104,6 +104,15 @@ class Prompt(Base):
         (self.tmp / "win/open.sh").write_text("exit 3\n")
         self.assertEqual(self.open()[0], 3)
         self.assertEqual(list(folder.iterdir()), [])
+        (self.tmp / "win/open.sh").write_text(f'for a in "$@"; do printf "%s\\0" "$a"; done > "{self.tmp}/opened"\nexit 3\n')
+        code, argv, _ = self.open()
+        self.assertEqual((code, argv[-1]), (3, prompt().strip()), "the session came up all the same")
+        (folder / self.pointer.split("\n")[1].split("/")[-1]).unlink()
+        (folder / "link.md").symlink_to(folder / "nothing")  # as one that goes while the old ones are looked for
+        self.assertEqual(self.open()[0], 3)
+        for file in folder.iterdir():
+            file.unlink()
+        (self.tmp / "win/open.sh").write_text("exit 3\n")
         for name, age in (("old.md", ow.KEPT + 60), ("new.md", 60)):
             (folder / name).write_text("x")
             os.utime(folder / name, (time.time() - age,) * 2)

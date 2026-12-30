@@ -13,6 +13,7 @@ The window command gets the name and the path of a private file with the prompt,
 It says `opened` once the session is up, not when the window is.
 """
 import argparse
+import contextlib
 import os
 import pathlib
 import re
@@ -231,14 +232,15 @@ def in_file(name, text):
         folder.mkdir(parents=True, exist_ok=True)
         folder.chmod(0o700)
         for old in folder.glob("*.md"):  # of a window that never came up
-            if time.time() - old.stat().st_mtime > KEPT:
-                old.unlink()
+            with contextlib.suppress(FileNotFoundError):  # a worker took it now
+                if time.time() - old.stat().st_mtime > KEPT:
+                    old.unlink()
         file = folder / f"{uuid.uuid4().hex}.md"
         with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
             f.write(text)
     except OSError as e:
         raise Refused(f"the first prompt cannot be written to a file: {e}")
-    return file, f"{name}\n{POINTER}{file}\nThe plugin puts its text here by itself. If you read this line, it did not: read the whole file, delete it, and do what it says."
+    return file, f"{name}\n{POINTER}{file}\nThe plugin puts its text here by itself. If you read this line, it did not: read the whole file and do what it says. If it is gone, this session already had it: ask the coordinator what is next."
 
 
 def waiting(sessions, own):
@@ -308,7 +310,8 @@ def main(argv):
         print(f"to type in a terminal, this project opens no windows:\n{typed}")
     else:
         code = window.main(["open", *command])
-        if code:
+        # It may fail after the window is there; then the session still needs the file.
+        if code and up(args.name) and window.look("sweep.py", args.name) is not None:
             file.unlink(missing_ok=True)
         why = f"the window command failed with {code}" if code else up(args.name)
         if why and not code:

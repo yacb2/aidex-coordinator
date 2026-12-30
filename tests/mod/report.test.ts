@@ -395,19 +395,20 @@ test('a prompt that starts the next turn is reported by that turn alone', async 
 const FILE = `/config/prompts/${'a1'.repeat(16)}.md`
 const pointer = (file = FILE, name = 'shop#40') => `${name}\nYour first prompt is in this file: ${file}\nThe plugin puts its text here by itself.`
 
-test('the first prompt of a worker comes from its file, which is read once', async ($, on) => {
+test('the first prompt of a worker comes from its file, which goes when that turn ends', async ($, on) => {
   const { w, clock } = world(on, 'worker')
   w.who = { ...(w.who as object), prompts: '/config/prompts' }
   w.files = { [FILE]: OPENING }
   await start($, clock)
   const sent = (text: string, kind: Origin = 'composer') => $.prompt.submit({ text, origin: { kind }, wait: false }).then(r => r.text)
 
+  // It may be dropped by somebody else: then it is still there for the next try.
   expect(await sent(pointer())).toBe(OPENING)
-  expect(w.files).toEqual({})
-  expect(await sent(pointer())).toBe(pointer())
+  expect(w.files).toEqual({ [FILE]: OPENING })
   await $.turn.start({ text: OPENING, turnId: 't1' })
   await $.turn.complete({ answer: 'Read.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
   await clock.settle()
+  expect(w.files).toEqual({})
   expect(w.sends).toEqual([])
 
   w.files = { [FILE]: OPENING }
