@@ -45,8 +45,21 @@ test('a worker says each minute whether its prompt box is empty, and never what 
   await edit($, 'x', 0, 1, '')
   await clock.advance(60_000)
   expect(said()).toEqual(['/config/drafts/me text'])
+  // A completion that was taken is of the engine too.
+  await edit($, '', 0, 0, '/mo')
+  await box($).change({ text: '/model', cursor: 6, origin: { kind: 'engine' } })
+  await edit($, '/model', 0, 6, '')
+  await clock.advance(60_000)
+  expect(said()).toEqual(['/config/drafts/me text'])
   await box($).change({ text: 'later', cursor: 0, origin: { kind: 'engine' } })
   await edit($, 'later', 0, 5, '')
+  await clock.advance(60_000)
+  expect(said()).toEqual(['/config/drafts/me empty'])
+
+  // A command of the owner's may raise no prompt.submit.
+  await edit($, '', 0, 0, '/config')
+  await clear()
+  await $.command.run({ command: 'config', args: '', origin: { kind: 'composer' } } as never)
   await clock.advance(60_000)
   expect(said()).toEqual(['/config/drafts/me empty'])
 

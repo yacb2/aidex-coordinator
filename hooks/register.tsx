@@ -44,7 +44,8 @@ const kept = atom({ plugin: 'aidex-coordinator', key: 'kept' } as const, null as
 const unreached = atom({ plugin: 'aidex-coordinator', key: 'unreached' } as const, [] as string[], { shape: 'unreached-1' })
 
 // In the state of the session, so that a reload of the plugin keeps it: the box reads as empty while something covers it.
-const draft = atom({ plugin: 'aidex-coordinator', key: 'draft' } as const, { isWritten: false, isAside: false } as Draft, { shape: 'draft-1' })
+const NOTHING: Draft = { isWritten: false, isAside: false }
+const draft = atom({ plugin: 'aidex-coordinator', key: 'draft' } as const, NOTHING, { shape: 'draft-1' })
 
 const saying = new Set<string>()
 
@@ -447,7 +448,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     void identify($)
-    if (e.origin.kind === 'composer') void apart($, noteDraft($, () => ({ isWritten: false, isAside: false })))
+    if (e.origin.kind === 'composer') void apart($, noteDraft($, () => NOTHING))
     const isOwner = OWNER_ORIGINS.includes(e.origin.kind) && !e.text.startsWith(PARK_WAKE) && e.command === undefined
     if (e.turnId === undefined) {
       nextIsOwner = isOwner
@@ -475,7 +476,7 @@ export const register: Register = on => {
   on('prompt.change', async ($, e, next) => {
     const { kind } = e.origin
     void apart($, noteDraft($, d => {
-      if (e.text !== '') return { isWritten: true, isAside: d.isAside && kind !== 'engine' } // one put aside comes back so
+      if (e.text !== '') return { isWritten: true, isAside: d.isAside && (kind !== 'engine' || d.isWritten) } // one put aside comes back so, in an empty box
       // A text that is sent empties the box too, and prompt.submit says so; else it may have been put aside.
       return { isWritten: false, isAside: d.isAside || (kind === 'clear' && d.isWritten) }
     }))
@@ -557,6 +558,12 @@ export const register: Register = on => {
         void redraw($).catch(error => $.ui.log(`aidex-coordinator: ${why(error)}`))
       }
     }
+    return next(e)
+  })
+
+  on('command.run', ($, e, next) => {
+    // Not every command that the owner sends is a prompt.
+    if (e.origin.kind === 'composer') void apart($, noteDraft($, () => NOTHING))
     return next(e)
   })
 
