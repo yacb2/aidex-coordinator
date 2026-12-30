@@ -1,7 +1,7 @@
 // Which sessions get a window: scripts/attend.py is told what asks for the owner, and decides whether it asked before.
 import { expect, test } from 'claude-code/testing'
 
-import { EMPTY, applyReport, applyRows, applySweep, asksOf, freeOf } from '../../hooks/pane/board'
+import { EMPTY, applyDay, applyReport, applyRows, applySweep, asksOf, freeOf } from '../../hooks/pane/board'
 import type { Board, Listed } from '../../types'
 import { EVENTS, NOW, session, start, swept, world } from './world'
 
@@ -81,6 +81,10 @@ test('a last text that ends in a question asks too, until he writes there or a l
   expect(one(board([listed('a', { ...maybe, textAt: 7 })]))).toEqual([]) // a report that he may have answered
   expect(one(board([listed('a', { ...maybe, status: 'parked' })]))).toEqual([])
   expect(one(line(board([listed('a', maybe)]), 'WAITING_ON_OTHERS'))).toEqual([])
+  const late = { asks: [{ group: 'maybe', text: 'anything else?', at: NOW }], textAt: NOW }
+  const reported = (at: number) => one(board([listed('a', { ...late, report: { event: 'DONE', body: '', at } })]))
+  expect(reported(NOW - 5)).toEqual([])
+  expect(reported(NOW - 601_000)).toEqual([NOW])
 })
 
 test('whose window may go: it reported after his last word, holds nothing of his, and is quiet', () => {
@@ -98,5 +102,8 @@ test('whose window may go: it reported after his last word, holds nothing of his
     { asks: [{ group: 'maybe', text: 'ok?', at: 10 }], textAt: 10 },
   ]) expect(free(more)).toEqual([])
   expect(free({}, 'NEEDS_YOU')).toEqual([])
+  const inDay = applyDay(board([listed('a', quiet)], []), { app: { classes: [{ id: 'x', rows: [{ text: 'decide', session: 'a' }] }] } })
+  expect(inDay.day!.items).toHaveLength(1)
+  expect(freeOf(inDay, NOW)).toEqual([])
   expect(freeOf(board([listed('a', quiet)]), NOW)).toEqual([])
 })

@@ -8,9 +8,9 @@ only when that session asks again. A park that took a window away makes it forge
 Behind a locked screen nothing is opened and nothing is kept, so it opens after the unlock. An ask whose window did not come is not served:
 it is tried again, each time later, and one whose window command ended well only after a good while, or two could open.
 
-The second list has the sessions that reported and hold nothing of the owner's: [{"id", "name"}]. One of them loses its window, and goes on
-without it, only when that window is the very one that was opened here. One that the owner asked to see since is the owner's. So is what is
-on the screen: nothing goes while its terminal is in front and the owner is at the keyboard or the mouse.
+The second list has the sessions that reported and hold nothing of the owner's: [{"id", "name", "at"}], `at` when it last
+changed. One of them loses its window, and goes on without it, only when that window is the very one that was opened here, nothing changed
+there since, and the owner did not ask to see it. Nothing goes while the owner is at the keyboard or the mouse: it may be on the screen.
 Prints JSON: opened, taken, failed, locked.
 Exit: 0 done, 1 cannot, 2 wrong call.
 """
@@ -51,22 +51,19 @@ def is_locked():
         return False
 
 
-def is_read(terminal):
-    """Whether the owner may be reading a window of that terminal now. When nobody can tell, yes."""
-    def said(*argv):
-        return subprocess.run(argv, capture_output=True, text=True, timeout=10, check=True).stdout
-
+def is_away():
+    """Whether nobody touched the keyboard or the mouse for a good while: a window may be read with another one in front. Untold, no."""
     try:
-        front = re.search(r'"LSDisplayName"="(.*)"', said("lsappinfo", "info", "-only", "name", said("lsappinfo", "front").strip()))[1]
-        idle = int(re.search(r'"HIDIdleTime" = (\d+)', said("ioreg", "-c", "IOHIDSystem", "-r", "-k", "HIDIdleTime", "-d", "1"))[1]) / 1e9
+        r = subprocess.run(["ioreg", "-c", "IOHIDSystem", "-r", "-k", "HIDIdleTime", "-d", "1"], capture_output=True, text=True, timeout=10)
+        return int(re.search(r'"HIDIdleTime" = (\d+)', r.stdout)[1]) / 1e9 >= AWAY
     except (OSError, subprocess.SubprocessError, TypeError, ValueError):
-        return True
-    return front.lower() == terminal and idle < AWAY
+        return False
 
 
 def free_of(text):
     given = json.loads(text)
-    if not (isinstance(given, list) and all(isinstance(a, dict) and all(isinstance(a.get(k), str) and a[k] for k in ("id", "name")) for a in given)):
+    if not (isinstance(given, list) and all(isinstance(a, dict) and all(isinstance(a.get(k), str) and a[k] for k in ("id", "name"))
+                                            and type(a.get("at")) in (int, float) for a in given)):
         raise ValueError("not a list of sessions")
     return given
 
@@ -175,6 +172,7 @@ def serve(asks, free, kept):
         seen.update(tries=1 if is_newer(ask, last) else seen.get("tries", 0) + 1, tried={k: max(ask[k], last.get(k, 0)) for k in KINDS},
                     retry=clock() + RETRY_MOST)
         save()
+        began = clock()  # a press while it opens is of the owner too
         why, then = attach(ask["name"])
         if why:  # not served: a terminal that does not answer for a while must not cost the window
             out["failed"][ask["name"]] = why
@@ -185,7 +183,7 @@ def serve(asks, free, kept):
             had(ask, "window")
             state[ask["id"]].pop("ours", None)
             if then:
-                state[ask["id"]]["ours"] = {"at": clock(), "clients": then}
+                state[ask["id"]]["ours"] = {"at": began, "clients": then}
         save()
         if why and then == "stop":
             return out
@@ -193,14 +191,14 @@ def serve(asks, free, kept):
     for s in free:
         seen = state.get(s["id"], {})
         ours = seen.get("ours")
-        if not ours or ours.get("retry", 0) > clock():
+        if not ours or 0 < ours.get("retry", 0) - clock() <= RETRY_MOST:
             continue
         found = (window.look("sweep.py", s["name"]) or {}).get("sessions")
         if found is None:
             continue
         if window.asked_for(s["name"]) >= ours["at"] or len(found) != 1 or found[0].get("clients") != ours["clients"]:
             del seen["ours"]  # the owner wants it, or closed it and this is another one
-        elif not is_locked() and not is_read(found[0]["window"]):
+        elif found[0]["updatedAt"] == s["at"] and found[0]["status"] == "idle" and is_away() and not is_locked():
             ours["retry"] = clock() + RETRY_MOST
             save()
             try:
