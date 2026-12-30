@@ -629,27 +629,56 @@ test('a Yes in its own window ends the wait: the tool runs, and nothing is asked
   expect(asksNow(w)).toEqual([])
 })
 
-test('what a hook gave as its reason goes with the request of that very call', async ($, on) => {
+test('the request says why a hook asks, for that very call, and says so when it is not known', async ($, on) => {
   const { w, clock } = await connected($, on)
-  const check = (command: string, more = {}) => $.tool.check({ tool: 'Bash', input: { command }, tool_use_id: 't1', ...more } as never)
+  const check = (command: string, verdict: unknown, more = {}) => {
+    w.verdict = verdict
+    return $.tool.check({ tool: 'Bash', input: { command }, tool_use_id: 't1', ...more } as never)
+  }
   const why = async (command: string, more = {}) => {
     const before = w.writes.length
     void dialog($, { tool_input: { command }, ...more })
     await pass(clock)
     return JSON.parse(w.writes.slice(before).find(x => x.path.startsWith(`${F}/asks/`) && x.text.includes(command))!.text).why
   }
-  w.verdict = { decision: 'ask', reason: 'prod guard: a deploy', hook: 'PreToolUse' }
-  expect(await check('deploy one')).toEqual(w.verdict)
-  expect(await why('deploy two')).toBe('')
-  expect(await why('deploy one', { agent_id: 'a1' })).toBe('')
-  expect(await why('deploy one')).toBe('prod guard: a deploy')
-  expect(await why('deploy one')).toBe('') // said once, for one call
-  w.verdict = { decision: 'ask', reason: 'touch needs approval' } // the engine's own
-  await check('touch x')
-  expect(await why('touch x')).toBe('')
-  w.verdict = { decision: 'ask', reason: 'x'.repeat(2000), hook: 'PreToolUse' }
-  await check('deploy three')
-  expect((await why('deploy three')).length).toBeLessThan(420)
+  const guard = { decision: 'ask', reason: 'prod guard: a deploy', hook: 'PreToolUse' }
+  const engine = { decision: 'ask', reason: 'touch needs approval' }
+  expect(await check('one', guard)).toEqual(guard)
+  expect(await why('two')).toContain('not known')
+  expect(await why('one')).toBe('prod guard: a deploy')
+  await check('one', engine) // the same command later, and no hook asks now
+  expect(await why('one')).toBe('')
+})
+
+test('a hook that asks with no reason, another plugin, and a long reason', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const why = async (command: string, verdict: unknown, more = {}, asked = {}) => {
+    w.verdict = verdict
+    await $.tool.check({ tool: 'Bash', input: { command }, ...more } as never)
+    void dialog($, { tool_input: { command }, ...asked })
+    await pass(clock)
+    return JSON.parse(w.writes.find(x => x.path.startsWith(`${F}/asks/`) && x.text.includes(command))!.text).why
+  }
+  const id = { tool_use_id: 't1' }
+  expect(await why('silent', { decision: 'ask', hook: 'PreToolUse' }, id)).toBe('it gave no reason')
+  expect(await why('other', { decision: 'ask', plugin: 'acme', reason: 'mine' }, { ...id, agentId: 'a1' }, { agent_id: 'a1' })).toBe('plugin acme: mine')
+  expect(await why('long', { decision: 'ask', reason: 'x'.repeat(2000), hook: 'PreToolUse' }, id)).toBe('x'.repeat(400) + ' [cut]')
+})
+
+test('a reason ends with its turn, and a query of another plugin leaves none', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const guard = { decision: 'ask', reason: 'prod guard', hook: 'PreToolUse' }
+  w.verdict = guard
+  await $.tool.check({ tool: 'Bash', input: { command: 'asked' } } as never) // no call behind it
+  void dialog($, { tool_input: { command: 'asked' } })
+  await pass(clock)
+  expect(JSON.parse(w.files[asksNow(w)[0]!]!).why).toContain('not known')
+  await $.tool.check({ tool: 'Bash', input: { command: 'later' }, tool_use_id: 't2' } as never)
+  await endTurn($, clock)
+  await pass(clock)
+  void dialog($, { tool_input: { command: 'later' } })
+  await pass(clock)
+  expect(asksNow(w).map(p => JSON.parse(w.files[p]!)).find(r => r.input.command === 'later').why).toContain('not known')
 })
 
 test('a hook beneath that denies has the last word, and nothing is asked in the pane', async ($, on) => {

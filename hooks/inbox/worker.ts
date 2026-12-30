@@ -6,6 +6,7 @@ const POLL_S = '0.4'
 const BEATS = 5 // polls between two signs that this session still waits
 const MOST_WHY = 400
 const MOST_REASONS = 20
+const UNKNOWN = 'not known, look at the dialog in its window'
 const NONE = 'None of these'
 const QUESTION =
   'To answer this session from the coordinator: which five words are after "This coordinator:", the first line of the pane in the coordinator\'s window? Scroll it to its top and look only at that line. One letter that differs means none of these.'
@@ -46,7 +47,7 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
   if (trusted !== shown) isPairDue = true
   const key = trusted
   const id = newId()
-  const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', why: takeWhy(e), folder: e.cwd, key, tool: e.tool_name, input })
+  const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', why: whyOf(e), folder: e.cwd, key, tool: e.tool_name, input })
   const ask = `${folder}/asks/${id}.json`
   const answer = `${folder}/answers/${id}.json`
   try {
@@ -74,17 +75,19 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
   }
 }
 
-/** A call that a hook wants the owner to be asked about, and why. The engine tells it before it opens the dialog. */
-const reasons: { tool: string; agent: string; input: string; why: string }[] = []
-export function askedByHook(tool: string, agent: string, input: unknown, why: string) {
-  reasons.push({ tool, agent, input: JSON.stringify(input), why: why.length > MOST_WHY ? `${why.slice(0, MOST_WHY)} [cut]` : why })
-  if (reasons.length > MOST_REASONS) reasons.shift()
+/** Why a hook wants the owner to be asked about a call; empty when it is the engine that asks. The engine tells it before it opens the dialog. */
+const reasons = new Map<string, string>()
+const callOf = (tool: string, agent: string, input: unknown) => JSON.stringify([agent, tool, input])
+export function checked(tool: string, agent: string, input: unknown, out: { decision: string; reason?: string; hook?: string; plugin?: string }) {
+  const call = callOf(tool, agent, input)
+  reasons.delete(call) // the last check of a call is the one that its dialog comes from
+  if (out.decision !== 'ask') return
+  const reason = out.reason || 'it gave no reason'
+  const why = out.plugin ? `plugin ${out.plugin}: ${reason}` : out.hook ? reason : ''
+  reasons.set(call, why.length > MOST_WHY ? `${why.slice(0, MOST_WHY)} [cut]` : why)
+  if (reasons.size > MOST_REASONS) reasons.delete(reasons.keys().next().value!)
 }
-function takeWhy(e: Asked): string {
-  const input = JSON.stringify(e.tool_input)
-  const at = reasons.findLastIndex(r => r.tool === e.tool_name && r.agent === (e.agent_id ?? '') && r.input === input)
-  return at < 0 ? '' : reasons.splice(at, 1)[0]!.why
-}
+const whyOf = (e: Asked) => reasons.get(callOf(e.tool_name, e.agent_id ?? '', e.tool_input)) ?? (e.tool_name === 'AskUserQuestion' ? '' : UNKNOWN)
 
 /** This call was allowed, so its dialog is over, whoever allowed it. */
 export function allowed(tool: string, agent: string, e: Record<string, unknown>) {
@@ -100,6 +103,7 @@ export function allowed(tool: string, agent: string, e: Record<string, unknown>)
 /** The turn is over, and with it every dialog of it. */
 export async function endWaits($: EngineInterface, agent: string) {
   for (const w of waits) if (w.agent === agent) w.isOver = true
+  for (const call of reasons.keys()) if (JSON.parse(call)[0] === agent) reasons.delete(call)
   const files = left
   left = []
   for (const file of files) await $.fs.remove(file).catch(() => {})

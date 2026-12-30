@@ -81,7 +81,7 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons.
   Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.
-- **What a hook of yours asks** says so, with its reason (`why a hook asks:`), and is asked each time, also for a step that the owner has approved in a list.
+- **What a hook of yours asks** says so, with its reason (`why a hook asks:`, or that it is not known), and is asked each time, also for a step that the owner has approved in a list.
 - **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text
   that was drawn. The worker's module checks it against its own request. A file that another program writes there answers nothing.
 - **Connecting a worker.** The first line of the pane is always five words made from the key: only that line counts. At the end of a turn that
