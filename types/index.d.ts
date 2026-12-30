@@ -87,6 +87,8 @@ export type Board = {
   known: string[]
   detached: string[]
   missed: number[]
+  /** Sessions in a terminal that the profile leaves out: nothing of them is kept, drawn or told. */
+  leftOut: string[]
   sweptAt: number | null
   sweepError: string | null
   day: DayView | null

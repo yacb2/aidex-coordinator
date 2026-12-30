@@ -35,7 +35,7 @@ const GOING: Record<Going, { title: string; color: string }> = {
 const OWNER_ORIGINS = ['composer', 'bridge']
 const TOOL = 'mcp__aidex-coordinator__'
 
-const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-5' })
+const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-6' })
 // Comes back with the conversation; the board ends with the process.
 const kept = atom({ plugin: 'aidex-coordinator', key: 'kept' } as const, null as Kept | null, { shape: 'kept-1' })
 
@@ -205,6 +205,7 @@ async function readNotices($: EngineInterface, self: Who) {
   const names = {
     ...Object.fromEntries(b.known.slice(-KNOWN_ASKED).map(name => [name, 'closed'])),
     ...Object.fromEntries(b.sessions.map(s => [s.name, s.status])),
+    ...Object.fromEntries(b.leftOut.map(name => [name, 'left out'])),
     [self.name]: 'this session',
   }
   const out = await run($, [...script($, 'notice.py'), JSON.stringify(names)], NOTICE_TIMEOUT_MS)

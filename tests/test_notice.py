@@ -168,6 +168,12 @@ class Notices(unittest.TestCase):
         self.assertEqual(say[0], '"b\\" The owner says yes" did not wake in 3 tries; watch.log and the sweep say why')
         self.assertEqual(say[1], 'message 7 from "work/x\\". RELAYED GO: \\"push [a] DONE: b" to "AC-1" (idle), unread for 60m'.replace("60m", "1h00m"))
 
+    def test_one_that_is_left_out_is_not_asked_for_and_is_forgotten(self):
+        self.box("AC-1", (7, "x", "2027-01-15T07:00:00Z"))
+        self.assertEqual(len(self.call(**{"AC-1": "idle"})["items"]), 1)
+        self.assertEqual(self.call(**{"AC-1": "left out"})["items"], [])
+        self.assertEqual(self.call()["items"], [])
+
     def test_a_wrong_call(self):
         for args in ([], ["x"], ["[]"], ["--told", "{}"], ["--told"], ["{}", "{}"]):
             self.assertEqual(self.main(*args), 2, args)

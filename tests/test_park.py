@@ -388,6 +388,13 @@ class Leaving(Base):
         with mock.patch.object(park, "LIMIT", 5), mock.patch.object(park, "POLL", 0.1), mock.patch.object(park.sweep, "unseen_result", side_effect=OSError("x")):
             self.assertEqual(self.leave(), (True, True, "AC-12 form: parked, its process ended"))
 
+    def test_in_a_terminal_that_is_left_out_no_window_command_runs(self):
+        self.profile(window_commands="win", leave_out_terminals=["zed"])
+        procs = {self.child.pid: (7, START, "claude", "claude"), 7: (1, START, "/Applications/Zed.app/Contents/MacOS/zed", "zed")}
+        with mock.patch.object(park, "LIMIT", 5), mock.patch.object(park, "POLL", 0.1), mock.patch.object(park.subprocess, "run", side_effect=AssertionError), \
+                mock.patch.object(park.turns, "processes", lambda run: (True, {} if self.child.poll() is not None else procs)):
+            self.assertEqual(self.leave()[:2], (True, True))
+
     def test_with_window_commands_the_window_command_ends_it(self):
         self.profile(window_commands="win")
         real, calls = subprocess.run, []

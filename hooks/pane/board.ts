@@ -3,7 +3,7 @@ import type { Board, DayView, Held, Item, Kept, Line, LineGroup, Listed, Marks, 
 import { clean, shorten, webHref } from './text'
 
 export const EMPTY: Board = {
-  held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, day: null, dayError: null, status: null,
+  held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], leftOut: [], sweptAt: null, sweepError: null, day: null, dayError: null, status: null,
 }
 export const LINE_GROUPS: LineGroup[] = ['NEEDS_YOU', 'WORKING', 'WAITING_ON_OTHERS', 'IDLE', 'PARKED']
 
@@ -146,13 +146,19 @@ export function applyReport(board: Board, text: string, events: Record<string, s
 }
 
 export function applySweep(board: Board, answer: unknown, now: number): Board {
-  const sweep = answer as { error?: unknown; sessions?: unknown; detached?: unknown; unreadable?: unknown } | null
+  const sweep = answer as { error?: unknown; sessions?: unknown; detached?: unknown; unreadable?: unknown; leftOut?: unknown } | null
   if (!Array.isArray(sweep?.sessions)) return { ...board, sweepError: clean(sweep?.error) || 'no answer' }
   const sessions = sweep.sessions as Listed[]
+  const leftOut = Array.isArray(sweep.leftOut) ? (sweep.leftOut as string[]) : []
+  const without = <T>(of: Record<string, T>, nameOf: (key: string, value: T) => string) =>
+    Object.fromEntries(Object.entries(of).filter(([key, value]) => !leftOut.includes(nameOf(key, value))))
   let out: Board = {
     ...board,
     sessions,
-    known: [...new Set([...board.known, ...sessions.map(s => s.name)])],
+    leftOut,
+    held: without(board.held, (_, h) => h.name),
+    lines: without(board.lines, name => name),
+    known: [...new Set([...board.known, ...sessions.map(s => s.name)])].filter(name => !leftOut.includes(name)),
     detached: Array.isArray(sweep.detached) ? (sweep.detached as string[]) : [],
     missed: Array.isArray(sweep.unreadable) ? (sweep.unreadable as number[]) : [],
     sweptAt: now,

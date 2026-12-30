@@ -234,6 +234,13 @@ class Refused(Base):
                     self.looks["sweep.py"] = {"sessions": [{"status": status, "cwd": "/x"}]}
                     self.assertEqual(self.call(verb, "AC-12 form")[:2], (code, [] if code else [f"{verb} AC-12 form"]))
 
+    def test_one_in_a_terminal_that_is_left_out_is_never_touched(self):
+        self.profile(leave_out_terminals=["zed"])
+        for terminal, code in (("zed", 1), ("ghostty", 0)):
+            self.looks["sweep.py"] = {"sessions": [{"status": "idle", "cwd": "/x", "window": terminal}]}
+            for args in (["close", "--keep"], ["detach"]):
+                self.assertEqual(self.call(*args, "AC-12 form")[0], code, (terminal, args))
+
     def test_an_unclear_session_is_not_closed(self):
         for sweep in (None, {"sessions": []}, {"sessions": [{"status": "idle", "cwd": "/x"}] * 2}):
             with self.subTest(sweep=sweep):

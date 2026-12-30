@@ -34,6 +34,7 @@ DEFAULTS = {
     "day_command": [],
     "status_command": [],
     "pane_sessions": "totals",
+    "leave_out_terminals": [],
     "code_owners": [],
     "tracker_command": [],
     "ticket_command": [],
@@ -42,6 +43,9 @@ DEFAULTS = {
     "claude_command": ["claude"],
     "todo_command": [],
 }
+
+
+TERMINALS = ("ghostty", "zed", "iterm2", "terminal", "kitty", "wezterm-gui", "alacritty", "code")  # as ps names them
 
 
 class ProfileError(Exception):
@@ -142,6 +146,8 @@ def checked(path):
             raise ProfileError(f"{path}: {key!r} is empty or has spaces around it")
     if given.get("pane_sessions", "totals") not in ("totals", "rows"):
         raise ProfileError(f"{path}: 'pane_sessions' must be \"totals\" or \"rows\"")
+    if odd := [t for t in given.get("leave_out_terminals", []) if t not in TERMINALS]:
+        raise ProfileError(f"{path}: 'leave_out_terminals' takes {', '.join(TERMINALS)}: not {odd[0]!r}")
     names = given.get("event_names", {})
     own = list(names.values())
     if not all(re.fullmatch(r"[A-Z]+(-[A-Z]+)*", n) for n in [*names, *own]) or len(set(own)) < len(own):

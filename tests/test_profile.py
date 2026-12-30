@@ -68,6 +68,14 @@ class Local(unittest.TestCase):
             self.write(self.main, LOCAL, pane_sessions=value)
             self.assertRaisesRegex(prof.ProfileError, "pane_sessions", self.load)
 
+    def test_the_terminals_that_are_left_out_have_the_names_the_sweep_gives(self):
+        self.assertEqual(self.load()["leave_out_terminals"], [])
+        self.write(self.main, LOCAL, leave_out_terminals=["zed", "code"])
+        self.assertEqual(self.load()["leave_out_terminals"], ["zed", "code"])
+        for value in (["Zed"], ["none"], [""], "zed"):
+            self.write(self.main, LOCAL, leave_out_terminals=value)
+            self.assertRaisesRegex(prof.ProfileError, "leave_out_terminals", self.load)
+
     def test_status_command_is_a_command(self):
         self.assertEqual(self.load()["status_command"], [])
         self.write(self.main, LOCAL, status_command=["~/status", "--all"])

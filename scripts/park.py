@@ -273,7 +273,8 @@ def leave(pid, parked_at):
             why = "it asked the owner something after it parked"
             break
         keep_result(f, now, parked_at)
-        if p["window_commands"]:
+        # In a terminal that the profile leaves out no window command touches anything: only the process ends.
+        if p["window_commands"] and sweep.window_of(pid, procs)[0] not in p["leave_out_terminals"]:
             r = subprocess.run([sys.executable, "-I", str(HERE / "window.py"), "close", "--keep", s["name"]], capture_output=True, text=True)
             why = f"the close was refused: {r.stderr.strip()[-300:]}"
             if r.returncode:

@@ -260,6 +260,15 @@ class Data(Base):
         self.assertEqual(got["questions"], [{"event": "NEEDS-OWNER", "label": "NEEDS-ROBIN", "body": "a go", "at": 100}])
         self.assertEqual(got["id"], "s1")
 
+    def test_sessions_in_a_terminal_that_is_left_out_are_only_named(self):
+        rows = [swept("a"), swept("mine", window="zed"), swept("b", window="none"), swept("twin"), swept("twin", window="zed", id="t2")]
+        self.answers["sweep.py"] = (0, json.dumps({"sessions": rows, "detached": ["b"], "unreadable": []}))
+        got = self.call("data", "sessions")["sweep"]
+        self.assertEqual((len(got["sessions"]), got["leftOut"]), (5, []))
+        self.profile(leave_out_terminals=["zed"])
+        got = self.call("data", "sessions")["sweep"]
+        self.assertEqual(([s["name"] for s in got["sessions"]], got["leftOut"]), (["a", "b", "twin"], ["mine"]))
+
     def test_the_sweep_carries_what_could_not_be_read(self):
         self.answers["sweep.py"] = (0, json.dumps({"sessions": [swept("a", partial=True)], "detached": [], "unreadable": []}))
         self.assertIs(self.call("data", "sessions")["sweep"]["sessions"][0]["partial"], True)

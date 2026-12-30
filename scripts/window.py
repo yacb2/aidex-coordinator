@@ -48,6 +48,8 @@ def why_not(verb, name, keep):
     found = sweep["sessions"]
     if len(found) != 1:
         return f"{len(found)} sessions have exactly that name"
+    if found[0].get("window") in prof.load(prof.path_of({}))["leave_out_terminals"]:
+        return f"the owner works with it in {found[0]['window']}, which the profile leaves out"
     status = found[0]["status"]
     if status == "parked":
         return "it is parked: it has no process and no window"

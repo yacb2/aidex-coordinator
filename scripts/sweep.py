@@ -31,7 +31,6 @@ STATES = (*ASKS, "NEEDS-TOOL", "POSTED", "UPDATE", "DONE")  # the reports that s
 REPORT = re.compile(r"\[[^\]\n]+\] ([A-Z]+(?:-[A-Z]+)*):[ \t]*(.*)")
 PROGRAM = re.compile(r"\[(?!Image|Pasted)[^\]\n]+\] ")  # a watcher or a coordinator that writes on the command line: "[name] ..."
 ABDUCO = re.compile(r"(?:\S*/)?abduco -[acn] (\S+)")
-TERMINALS = ("ghostty", "zed", "iterm2", "terminal", "kitty", "wezterm-gui", "alacritty", "code")
 
 
 run_utc = functools.partial(turns.run, TZ="UTC")  # the registry has the start of each process in UTC
@@ -184,7 +183,7 @@ def terminal_above(pid, procs):
     while pid in procs and pid not in seen:
         seen.add(pid)
         name = os.path.basename(procs[pid][2]).lower()
-        if name in TERMINALS:
+        if name in prof.TERMINALS:
             return name
         pid = procs[pid][0]
     return "other"

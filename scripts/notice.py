@@ -28,6 +28,7 @@ import sweep  # noqa: E402
 WAIT, WAIT_BUSY = 3 * 60, 15 * 60  # seconds that a message has to arrive by itself; a session at work reads it at its next step or later
 WAKES = 3  # failed wakes of a session after which somebody has to look
 DAYS, NAMES, TOLD = 14, 80, 1000  # how long a name that was seen is asked for, how many of them, and how many keys are kept
+LEFT_OUT = "left out"  # the status of a session that the profile leaves out of the pane
 LIMIT, NOT_KNOWN = 60, 2  # seconds for the call of the bridge; its exit code for a verb that it does not have
 
 
@@ -105,6 +106,9 @@ def main(args):
             if is_told:  # never forgotten for being away for a while: a key is of one message, or of one park
                 told[:] = [*told, *(k for k in given if k not in told)][-TOLD:]
                 return 0
+            for n in [n for n, status in given.items() if status == LEFT_OUT]:
+                del given[n]
+                names.pop(n, None)
             for n, status in given.items():
                 at = names.get(n)
                 if not isinstance(at, (int, float)) or (status != "closed" and now - at > 3600):  # not a write for every look

@@ -143,7 +143,7 @@ def build(p, project):
     else:
         unavailable.append("the tracker: the profile names no tracker_command")
     groups = {g: [] for g in GROUPS}
-    for group, row in session_rows(sessions, p["event_names"]):
+    for group, row in session_rows([s for s in sessions if s.get("window") not in p["leave_out_terminals"]], p["event_names"]):
         groups[group].append(row)
     asking = {r["where"] for r in groups["owner"]}
     for group, row in change_rows(found, sessions, asking):
