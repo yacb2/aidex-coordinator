@@ -51,7 +51,8 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   each ask: one that the owner closed comes back when that session asks again. A line of the coordinator opens none. Nothing opens while the
   screen is locked; it opens after the unlock. A last text that ends in a question, with no report, is such an ask too. The window that was opened
   this way goes again, and the session goes on without it, once the session has reported after your last word there, holds nothing of yours, no text
-  waits unsent in its prompt and it was quiet for 10 minutes; not one that you pressed to see, nor one that you or a session opened, and only after 10 minutes with no key and no move of the mouse. It needs `window_commands`, and `tiler_space` for the new window not to take the keyboard.
+  waits unsent in its prompt (nor one put aside, nor one emptied with ctrl+c, until you send something there; when nobody can tell, it stays) and it was
+  quiet for 10 minutes; not one that you pressed to see, nor one that you or a session opened, and only after 10 minutes with no key and no move of the mouse. It needs `window_commands`, and `tiler_space` for the new window not to take the keyboard.
   With `pane_sessions` as `"rows"`, below that comes one row for each other session, by how it goes (working, waiting on others, finished, idle,
   parked): the last thing said of it and when, and what is missing. That is the newest of the coordinator's line, its last report and its last words;
   `missing` comes from `set_rows`, and for a parked one from what it waits on. One whose last report is `DONE`, with nothing after it, says
