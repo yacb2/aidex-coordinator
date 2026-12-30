@@ -78,6 +78,9 @@ There is one job for each Claude Code account and records folder. Its log is `wa
 parked, shows its error in the sweep and is tried again at growing intervals, at most hourly. To see a parked session now:
 `python3 <plugin>/scripts/watch.py wake "<exact name>"`.
 
+Pull requests are read once a pass for all the parked sessions that wait on them, and one that did not change costs nothing of GitHub's hourly limit.
+When that limit is used up, by whatever program, nothing is asked until it starts again: `watch.log` says so in one line, and no session is in trouble.
+
 Neither the job nor a woken session loads your shell. A variable that `gh`, your `ticket_command` or the session needs (for example
 `GH_CONFIG_DIR`) goes in `worker_env`, so the record carries it. When the plugin is loaded with `CLAUDE_CODE_PLUGIN_DIRS`, that variable goes there too,
 or the session wakes without the plugin. The job keeps the `PATH` of the shell that ran `install`. A folder with the `watch.log` or `.watch.lock` of another watcher is refused: give

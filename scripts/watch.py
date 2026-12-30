@@ -216,7 +216,7 @@ def moved(found):
             *([f"the bridge holds {held} message(s) for you"] if held else []), *found["reasons"], *found["events"]]
 
 
-def gather(folder, r, p):
+def gather(folder, r, p, hub):
     """What moved for one record, and what could not be read."""
     found = {"reasons": [], "events": [], "messages": [], "bridge": None, "unread": [], "errors": [], "snapshot": None}
     project, env = project_of(r), environment(r)
@@ -239,7 +239,7 @@ def gather(folder, r, p):
                 found["reasons"].append(f"the file {events.clean(path)} appeared or changed")
         if r["targets"]:
             kept = events.kept(folder / f"{r['sessionId']}.seen", r["parkedAt"])
-            new, found["snapshot"], errors = events.read(r, p, project, env, kept, run, clock())
+            new, found["snapshot"], errors = events.read(r, p, project, env, kept, run, clock(), hub)
             found["events"] += map(event_line, new)
             found["errors"] += errors
     except (events.Failed, OSError) as e:
@@ -352,6 +352,7 @@ class Watcher:
 
     def __init__(self, folder):
         self.folder, self.said = pathlib.Path(folder), set()
+        self.hub = events.Hub(lambda *a: run(*a), lambda: clock())
 
     def log(self, line):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -558,8 +559,9 @@ class Watcher:
                         waiting.append((path, *found))
                 except Exception as e:  # one record never stops the pass
                     self.log_once(f"{path.name}: {type(e).__name__}: {e}")
+            self.hub.begin()
             with concurrent.futures.ThreadPoolExecutor(READERS) as pool:
-                reads = [pool.submit(gather, self.folder, r, p) for _, r, p in waiting]
+                reads = [pool.submit(gather, self.folder, r, p, self.hub) for _, r, p in waiting]
             for (path, r, p), read in zip(waiting, reads):
                 try:
                     found = read.result()
@@ -568,7 +570,12 @@ class Watcher:
                     if moved(found):
                         self.wake_one(path, r, p, found)
                         continue
-                    self.mark(path, r["parkedAt"], "; ".join(found["unread"] + found["errors"]) or None)
+                    limits = [e for e in found["errors"] if e.startswith(events.LIMITED)]
+                    for line in limits:  # one line for all the records, and no trouble of any of them
+                        self.log_once(line)
+                    trouble = found["unread"] + [e for e in found["errors"] if e not in limits]
+                    if trouble or not limits:
+                        self.mark(path, r["parkedAt"], "; ".join(trouble) or None)
                     if found["snapshot"]:
                         park.write(self.folder / f"{r['sessionId']}.seen", json.dumps(found["snapshot"]))
                 except Exception as e:

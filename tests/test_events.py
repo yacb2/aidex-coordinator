@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """scripts/events.py against a fake gh and a fake ticket_command: what of the targets of a park is new."""
+import concurrent.futures
+import hashlib
 import importlib.util
 import json
 import pathlib
@@ -30,16 +32,33 @@ class Host:
         self.reviews, self.review_comments, self.issue_comments = [], [], []
         self.patches = {"aaa": "@@ -1,2 +1,2 @@\n+x", "bbb": "@@ -9,2 +9,2 @@\n+x", "ccc": "@@ -1,2 +1,2 @@\n+y"}
         self.tickets, self.fail, self.calls, self.files = (0, ""), "", [], 1
+        self.limited, self.paid = 0, []
 
     def __call__(self, argv, cwd, env):
         self.calls.append((argv, cwd, env))
         if argv[0] == "tickets":
             return (*self.tickets, "tracker down" if self.tickets[0] else "")
-        path = next(a for a in argv[2:] if not a.startswith("-"))
+        assert argv[:3] == ["gh", "api", "-i"], argv
+        path = argv[-1]
+        if self.limited:
+            return 1, f"HTTP/2.0 403 Forbidden\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: {self.limited}\n\n{{}}", "gh: API rate limit exceeded (HTTP 403)"
         if self.fail and self.fail in path:
-            return 1, "", "HTTP 404\nnot found"
+            return 1, "HTTP/2.0 404 Not Found\nX-Ratelimit-Remaining: 9\n\n{}", "HTTP 404\nnot found"
+        code, body, error = self.answer(path)
+        etag = f'W/"{hashlib.sha1(body.encode()).hexdigest()}"'
+        if f"If-None-Match: {etag}" in argv:
+            return 1, f"HTTP/2.0 304 Not Modified\nEtag: {etag}\n\n", "gh: HTTP 304"
+        self.paid.append(path)
+        link = f'\nLink: <https://api.github.com/{path}&page=2>; rel="next", <https://api.github.com/x>; rel="last"' if self.has_next(path) else ""
+        return code, f"HTTP/2.0 200 OK\nEtag: {etag}{link}\n\n{body}", error
+
+    def has_next(self, path):
+        return "/issues/40/comments" in path and "&page=" not in path
+
+    def answer(self, path):
+        path, _, query = path.partition("?")
         if path == "user":
-            return 0, "robin\n", ""
+            return 0, json.dumps(user("robin")), ""
         if "/compare/" in path:
             sha = path.rsplit("...", 1)[1]
             return 0, json.dumps({"files": [{"filename": "a.py", "status": "modified", "patch": self.patches[sha]}] * self.files}), ""
@@ -47,8 +66,8 @@ class Host:
             return 0, json.dumps(self.reviews), ""
         if path.endswith("/pulls/40/comments"):
             return 0, json.dumps(self.review_comments), ""
-        if path.endswith("/issues/40/comments"):  # two pages, as --paginate writes them
-            return 0, json.dumps(self.issue_comments[:1]) + json.dumps(self.issue_comments[1:]), ""
+        if path.endswith("/issues/40/comments"):  # two pages
+            return 0, json.dumps(self.issue_comments[1:] if "page=2" in query else self.issue_comments[:1]), ""
         if "/commits/" in path:
             return 0, json.dumps({"commit": {"committer": {"date": self.committed}}}), ""
         return 0, json.dumps({"state": self.state, "merged": False, "draft": self.draft, "head": {"sha": self.head},
@@ -143,7 +162,8 @@ class Changes(Base):
         def merged(argv, cwd, env):
             code, out, error = real(argv, cwd, env)
             if argv[-1].endswith("/pulls/40"):
-                out = json.dumps({**json.loads(out), "merged": True, "merged_at": NEW})
+                head, _, body = out.partition("\n\n")
+                out = head + "\n\n" + json.dumps({**json.loads(body), "merged": True, "merged_at": NEW})
             return code, out, error
         self.host.committed = "2027-01-01T00:00:00Z"
         found = events.read(self.record, self.profile, "/proj", {}, {}, merged, self.now)[0]
@@ -241,6 +261,86 @@ class Changes(Base):
             self.record["targets"] = [[kind, value]]
             with self.subTest(value), self.assertRaises(events.Failed):
                 self.read()
+
+
+def comment(login, at, number):
+    return {"id": number, "user": user(login), "body": "x", "created_at": at}
+
+
+class Sharing(Base):
+    """What a round costs of the hourly limit of the host."""
+
+    def setUp(self):
+        super().setUp()
+        self.time = self.now
+        self.hub = events.Hub(self.host, lambda: self.time)
+
+    def look(self, env=None):
+        return events.read(self.record, self.profile, "/proj", env or {"A": "1"}, {}, self.host, self.now, self.hub)
+
+    def test_two_records_in_one_round_read_a_change_once(self):
+        self.host.issue_comments = [comment("ana", NEW, 1), comment("ben", NEW, 2)]
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
+            looks = [f.result() for f in [pool.submit(self.look) for _ in range(6)]]
+        self.assertEqual({len(new) for new, _, errors in looks if not errors}, {2})
+        self.assertEqual(sorted(self.host.paid), sorted(set(self.host.paid)))
+        self.assertEqual(len(self.host.calls), 7)  # the login, the change, its commit, two lists and one of two pages
+
+    def test_a_round_where_nothing_changed_costs_nothing_and_says_the_same(self):
+        self.host.issue_comments = [comment("ana", NEW, 1), comment("ben", NEW, 2)]
+        first, paid = self.look(), len(self.host.paid)
+        for _ in range(3):
+            self.hub.begin()
+            self.assertEqual(self.look(), first)
+        self.assertEqual(len(self.host.paid), paid)
+        self.hub.begin()
+        self.host.issue_comments.append(comment("cleo", NEW, 3))
+        self.assertEqual(len(self.look()[0]), 3)
+        self.assertEqual(len(self.host.paid), paid + 1)
+
+    def test_another_login_shares_nothing(self):
+        self.look({"GH_CONFIG_DIR": "/one"})
+        paid = len(self.host.paid)
+        self.look({"GH_CONFIG_DIR": "/two"})
+        self.assertEqual(len(self.host.paid), 2 * paid)
+
+    def test_what_nobody_waits_on_any_more_is_forgotten(self):
+        self.look()
+        self.hub.begin()
+        self.hub.get("user", {"A": "1"})
+        self.hub.begin()
+        self.assertEqual([path for _, path in self.hub.kept], ["user"])
+
+    def test_over_the_limit_nothing_is_asked_until_it_ends_and_nothing_is_forgotten(self):
+        _, kept, _ = self.look()
+        paid = len(self.host.paid)
+        self.host.limited = int(self.time) + 1200
+        self.hub.begin()
+        self.host.calls.clear()
+        for _ in range(2):
+            new, snapshot, errors = self.look()
+            self.assertEqual((new, len(errors), errors[0].startswith(events.LIMITED)), ([], 1, True))
+            self.assertIn("12:20Z", errors[0])
+        self.assertEqual(events.read(self.record, self.profile, "/proj", {"A": "1"}, kept, self.host, self.now, self.hub)[1], kept)
+        self.hub.begin()
+        self.look()
+        self.assertEqual(len(self.host.calls), 1)
+        self.host.limited, self.time = 0, self.time + 1201
+        self.hub.begin()
+        self.assertEqual(self.look()[2], [])
+        self.assertEqual(len(self.host.paid), paid)
+
+    def test_a_wait_that_nobody_can_tell_is_a_minute_and_none_is_longer_than_an_hour(self):
+        for headers, wait in (("Retry-After: 120", 120), ("X-Ratelimit-Remaining: 0", 60), ("X-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 99999999999", 3600), ("A: b", 60)):
+            hub = events.Hub(lambda *a: (1, f"HTTP/2.0 403 Forbidden\n{headers}\n\n{{}}", "gh: secondary rate limit"), lambda: 1000)
+            self.assertRaises(events.Limited, hub.get, "user", {})
+            self.assertEqual(list(hub.until.values()), [1000 + wait], headers)
+
+    def test_a_refusal_that_is_no_limit_is_of_its_target(self):
+        hub = events.Hub(lambda *a: (1, "HTTP/2.0 403 Forbidden\nX-Ratelimit-Remaining: 7\n\n{}", "gh: Resource not accessible"))
+        with self.assertRaises(events.Failed) as e:
+            hub.get("repos/x", {})
+        self.assertNotIsInstance(e.exception, events.Limited)
 
 
 class Tickets(Base):

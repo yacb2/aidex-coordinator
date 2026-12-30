@@ -768,6 +768,28 @@ class Failures(Base):
         self.once()
         self.assertFalse({"failures", "failed", "error"} & set(self.read()))
 
+    def test_over_the_limit_of_the_host_one_line_is_logged_and_no_session_is_in_trouble(self):
+        for sid in ("s1", "s2"):
+            self.record(sid=sid, targets=[["pr", f"acme/shop#{sid[1]}"]])
+        asked, real, ends = [], self.run_fake, int(self.now) + 1800
+
+        def run(argv, cwd, env):
+            if argv[0] != "gh":
+                return real(argv, cwd, env)
+            asked.append(argv)
+            return 1, f"HTTP/2.0 403 Forbidden\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: {ends}\n\n{{}}", "gh: API rate limit exceeded"
+        watcher = watch.Watcher(self.folder)
+        with mock.patch.object(watch, "run", run):
+            for _ in range(watch.STREAK + 1):
+                self.assertTrue(watcher.once())
+                self.now += 60
+            self.assertEqual((len(asked), self.log().count("hourly limit"), self.launches), (1, 1, []))
+            for sid in ("s1", "s2"):
+                self.assertEqual({"failures", "failed", "error"} & set(watch.sweep.record(self.folder / f"{sid}.json")), set())
+            self.now = ends + 1
+            watcher.once()
+        self.assertEqual(len(asked), 2)
+
     def test_a_failed_read_of_a_target_keeps_no_snapshot(self):
         self.profile(ticket_command=["tickets"])
         self.record(targets=[["ticket", "AC-99"]])
