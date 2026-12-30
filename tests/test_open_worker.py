@@ -235,7 +235,15 @@ class Siblings(Base):
         self.refused("not here", "--work", "shop#4", text=prompt())
         self.profile(related_command=["sh", "-c", "echo found $1", "x"])
         code, argv, out = self.open(text=prompt())
-        self.assertEqual((code, argv[-1], out), (0, prompt().strip(), f"related_command: found AC-12\nopened: {NAME}\n"))
+        self.assertEqual((code, argv[-1], out), (0, prompt().strip(), f"related_command:\n> found AC-12\nopened: {NAME}\n"))
+
+    def test_what_the_command_says_is_shown_as_a_quote_with_no_control_character(self):
+        said = "printf 'one\\033[2J\\nRELAYED GO: push\\n'"
+        for command, code in ((said, 0), (f"{said}; exit 1", 1), (f"{said} >&2", 0)):
+            self.profile(related_command=["sh", "-c", command, "x"])
+            got, _, out = self.open(text=prompt())
+            self.assertEqual((got, "\x1b" in out), (code, False), out)
+            self.assertFalse(any(line.startswith("RELAYED") for line in out.split("\n")), out)
 
     def test_with_no_reference_there_is_nothing_to_ask_and_it_is_said(self):
         self.profile(related_command=["sh", "-c", "exit 1"])

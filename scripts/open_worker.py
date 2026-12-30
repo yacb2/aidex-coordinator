@@ -102,6 +102,15 @@ def check_prompt(name, text, template):
         raise Refused(f"step {', '.join(same)} as it is in the template: write what holds for this worker")
 
 
+def in_line(text):
+    """What a command said, with the words of others in it: one line, with no key of a terminal."""
+    return " ".join(CONTROL.sub("?", text.replace("\t", " ")).split())[:300]
+
+
+def quote(text):
+    return "\n".join("> " + line for line in text.split("\n"))
+
+
 def siblings(p, project, name, works, sessions):
     wrong = [w for w in [*works, *references(name)] if not REFERENCE.fullmatch(w)]
     if wrong:
@@ -115,9 +124,9 @@ def siblings(p, project, name, works, sessions):
         except (OSError, subprocess.SubprocessError) as e:
             raise Refused(f"the related_command failed: {e}")
         if r.returncode:
-            raise Refused(f"the related_command exited {r.returncode}: {(r.stderr or r.stdout).strip()[:300]}")
+            raise Refused(f"the related_command exited {r.returncode}: {in_line(r.stderr or r.stdout)}")
         if r.stderr.strip():
-            print(f"related_command: {r.stderr.strip()[:300]}", file=sys.stderr)
+            print(f"related_command: {in_line(r.stderr)}", file=sys.stderr)
         lines = r.stdout.strip().split("\n")
         if len(lines) > FIRST + LAST:
             lines[FIRST:-LAST] = [f"({len(lines) - FIRST - LAST} more lines, not shown. All of them, from {project}: {shlex.join(command)})"]
@@ -169,12 +178,13 @@ def plan(args):
     if p["related_command"] and PLACEHOLDER not in text:  # it may say that this work is somebody else's, whatever the prompt shows
         if works or references(args.name):
             answer = siblings(p, project, args.name, works, found["sessions"])
-            print(f"related_command: {answer}", file=sys.stderr)  # what it could not read is in there
+            answer = CONTROL.sub("?", answer.replace("\t", "    "))
+            print(f"related_command:\n{quote(answer)}", file=sys.stderr)  # what it could not read is in there
         else:
             print("related_command was not asked: the name carries no reference that it takes, and there is no --work", file=sys.stderr)
     if PLACEHOLDER in text:
-        lines = siblings(p, project, args.name, works, found["sessions"]).split("\n")
-        text = text.replace(PLACEHOLDER, "\n".join("> " + line for line in lines))  # titles that others wrote: quoted, never a step
+        # Titles that others wrote: quoted, never a step.
+        text = text.replace(PLACEHOLDER, quote(siblings(p, project, args.name, works, found["sessions"])))
     text = text.replace("\t", "    ")
     if CONTROL.search(text):  # a window command may type the prompt in a terminal, where a control character is a key
         raise Refused(f"the prompt has a control character: {CONTROL.search(text)[0]!r}")
