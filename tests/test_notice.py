@@ -20,12 +20,14 @@ notice = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(notice)
 
 NOW = 1_800_000_000  # 2027-01-15T08:00:00Z
-CLIENT = """#!/bin/sh
-echo "$PWD $*" >> "{tmp}/calls"
-[ "$1" = address ] && {{ echo "work/$2"; exit 0; }}
-f="{tmp}/box/$(basename "$2")"
-[ -f "$f" ] && cat "$f" || echo '{{"messages": []}}'
-[ ! -f "$f.fails" ] || {{ echo "bridge down" >&2; exit 1; }}
+CLIENT = """#!/usr/bin/env python3
+import json, pathlib, sys
+tmp = pathlib.Path({tmp!r})
+open(tmp / "calls", "a").write(json.dumps(sys.argv[1:]) + "\\n")
+if (tmp / "exit").exists():
+    sys.exit(int((tmp / "exit").read_text()) if sys.stderr.write("bridge down") else 0)
+box = {{n: tmp / "box" / n for n in sys.argv[2:]}}
+print(json.dumps({{"unread": {{n: json.loads(f.read_text())["messages"] if f.exists() else [] for n, f in box.items()}}}}))
 """
 
 
@@ -35,7 +37,7 @@ class Notices(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         for d in (".context/profiles", "box", "config", "parked"):
             (self.tmp / d).mkdir(parents=True)
-        (self.tmp / "bridge.sh").write_text(CLIENT.format(tmp=self.tmp))
+        (self.tmp / "bridge.sh").write_text(CLIENT.format(tmp=str(self.tmp)))
         (self.tmp / "bridge.sh").chmod(0o755)
         env = {"CLAUDE_PROJECT_DIR": str(self.tmp), "CLAUDE_CONFIG_DIR": str(self.tmp / "config"), "PATH": "/usr/bin:/bin"}
         for p in (mock.patch.dict(os.environ, env), mock.patch.object(notice.time, "time", lambda: NOW)):
@@ -76,10 +78,10 @@ class Notices(unittest.TestCase):
     def test_what_was_told_is_not_new_again_whatever_was_asked_between(self):
         self.box("AC-1", (7, "x", "2027-01-15T07:00:00Z"))
         self.main("--told", '["message 7"]')
-        (self.tmp / "box/AC-1.fails").write_text("")
+        (self.tmp / "exit").write_text("1")
         got = self.call(**{"AC-1": "idle"})
         self.assertEqual((got["items"], got["error"]), ([], "the bridge: bridge down"))
-        (self.tmp / "box/AC-1.fails").unlink()
+        (self.tmp / "exit").unlink()
         self.assertEqual(self.call(**{"AC-1": "idle"})["new"], [])
         self.call(**{"AC-9": "idle"})  # another coordinator, that never saw AC-1
         self.call(**{"AC-1": "parked"})
@@ -119,6 +121,13 @@ class Notices(unittest.TestCase):
         self.box("AC-1", (7, "x", "2027-01-15T07:50:00Z"))
         for status, count in (("busy", 0), ("this session", 0), ("idle", 1), ("waiting", 1), ("closed", 1)):
             self.assertEqual(len(self.call(**{"AC-1": status})["items"]), count, status)
+
+    def test_one_call_for_all_and_a_client_without_it_is_no_error(self):
+        self.box("AC-1", (7, "x", "2027-01-15T07:00:00Z"))
+        self.assertEqual(len(self.call(**{"AC-1": "idle", "AC-2": "busy", "AC-3": "parked"})["items"]), 1)
+        self.assertEqual([json.loads(c) for c in (self.tmp / "calls").read_text().splitlines()], [["unread", "AC-1", "AC-2"]])
+        (self.tmp / "exit").write_text("2")
+        self.assertEqual(self.call(**{"AC-1": "idle"}), {"items": [], "new": [], "error": None})
 
     def test_a_parked_one_has_its_watcher(self):
         self.box("AC-1", (7, "x", "2027-01-15T07:00:00Z"))

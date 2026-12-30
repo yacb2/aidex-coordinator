@@ -8,7 +8,6 @@ Prints {"items": [{"key", "text", "say"}], "new": [keys], "error": why something
 its watcher's, and one that is younger than WAIT may still be on its way. `text` is for the pane. `say` is for a turn of the coordinator: it
 has no word of the message nor of an error, which somebody else wrote and a turn could take for an order.
 """
-import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -29,7 +28,7 @@ import sweep  # noqa: E402
 WAIT, WAIT_BUSY = 3 * 60, 15 * 60  # seconds that a message has to arrive by itself; a session at work reads it at its next step or later
 WAKES = 3  # failed wakes of a session after which somebody has to look
 DAYS, NAMES, TOLD = 14, 80, 1000  # how long a name that was seen is asked for, how many of them, and how many keys are kept
-AT_ONCE, LIMIT = 8, 20  # sessions asked for at the same time; seconds for each call of the bridge
+LIMIT, NOT_KNOWN = 60, 2  # seconds for the call of the bridge; its exit code for a verb that it does not have
 
 
 @contextlib.contextmanager
@@ -52,35 +51,29 @@ def quoted(name):
     return json.dumps(events.clean(name, 120), ensure_ascii=False)
 
 
-def ask(client, project, name):
-    """The unread messages of one session."""
-    def call(*args):
-        r = subprocess.run([client, *args], cwd=project, capture_output=True, text=True, errors="replace", timeout=LIMIT)
+def unread(client, project, sessions, now):
+    """(items, why they could not be read). One call for all the sessions: this runs every two minutes. A client without it says nothing."""
+    names = [n for n, status in sessions.items() if status not in ("parked", "waking")]
+    if not names:
+        return [], None
+    items = []
+    try:
+        r = subprocess.run([client, "unread", *names], cwd=project, capture_output=True, text=True, errors="replace", timeout=LIMIT)
+        if r.returncode == NOT_KNOWN:
+            return [], None
         if r.returncode:
             raise ValueError(sweep.clip(r.stderr) or f"exit {r.returncode}")
-        return r.stdout
-
-    found = json.loads(call("read", call("address", name).strip()))["messages"]
-    return [(int(m["id"]), str(m["from"]), str(m["text"]), sweep.as_ms(m["at"])) for m in found]
-
-
-def unread(client, project, sessions, now):
-    """(items, why not all could be read)."""
-    items, error = [], None
-    names = [n for n, status in sessions.items() if status not in ("parked", "waking")]
-    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        asked = {name: pool.submit(ask, client, project, name) for name in names}
-    for name, answer in asked.items():
-        wait = WAIT_BUSY if sessions[name] in ("busy", "this session", "not listed") else WAIT
-        try:
-            for number, sender, text, at in answer.result():
+        for name, messages in json.loads(r.stdout)["unread"].items():
+            status = sessions[name]
+            wait = WAIT_BUSY if status in ("busy", "this session", "not listed") else WAIT
+            for number, sender, text, at in [(int(m["id"]), str(m["from"]), str(m["text"]), sweep.as_ms(m["at"])) for m in messages]:
                 if at is not None and at <= (now - wait) * 1000:
-                    head, tail = f"message {number}", f"({events.clean(sessions[name], 20)}), unread for {sweep.ago(at, now).removesuffix(' ago')}"
+                    head, tail = f"message {number}", f"({events.clean(status, 20)}), unread for {sweep.ago(at, now).removesuffix(' ago')}"
                     items.append({"key": head, "text": f"{head} from {events.clean(sender)} to {events.clean(name)} {tail}: \"{events.clean(text, 160)}\"",
                                   "say": f"{head} from {quoted(sender)} to {quoted(name)} {tail}"})
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
-            error = f"the bridge: {events.clean(e)}"
-    return items, error
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return [], f"the bridge: {events.clean(e)}"
+    return items, None
 
 
 def asleep(folder):
