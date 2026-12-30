@@ -963,3 +963,15 @@ test('of a session that is left out nothing is kept, drawn or told, also what wa
   // Its name is another session's too: that one is drawn.
   expect(view(applySweep(b, { ...swept(session('mine')), leftOut: ['mine'] }, NOW), NOW).entries).toHaveLength(1)
 })
+
+test('one that was left out and ended leaves nothing open, unless the list could not be read whole', () => {
+  const out = { ...swept(session('AC-12')), leftOut: ['mine'] }
+  const asked = applyReport(applySweep(EMPTY, out, NOW), '[mine] NEEDS-OWNER: a go', EVENTS, NOW)
+  const shown = (b: Board) => { const v = view(b, NOW); return [...v.entries, ...v.closed].map(e => e.title) }
+
+  const unread = applySweep(asked, { ...swept(session('AC-12')), unreadable: [7] }, NOW)
+  expect(shown(unread)).toEqual([])
+  expect(shown(applySweep(unread, swept(session('mine')), NOW))).toEqual(['mine'])
+  expect(shown(applySweep(unread, swept(session('AC-12')), NOW))).toEqual([])
+  expect(shown(applySweep(asked, swept(session('AC-12')), NOW))).toEqual([])
+})

@@ -204,8 +204,8 @@ async function readNotices($: EngineInterface, self: Who) {
   if (b.sweptAt === null || b.sweepError !== null) return
   const names = {
     ...Object.fromEntries(b.known.slice(-KNOWN_ASKED).map(name => [name, 'closed'])),
-    ...Object.fromEntries(b.sessions.map(s => [s.name, s.status])),
     ...Object.fromEntries(b.leftOut.map(name => [name, 'left out'])),
+    ...Object.fromEntries(b.sessions.map(s => [s.name, s.status])),
     [self.name]: 'this session',
   }
   const out = await run($, [...script($, 'notice.py'), JSON.stringify(names)], NOTICE_TIMEOUT_MS)

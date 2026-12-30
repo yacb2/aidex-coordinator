@@ -149,12 +149,16 @@ export function applySweep(board: Board, answer: unknown, now: number): Board {
   const sweep = answer as { error?: unknown; sessions?: unknown; detached?: unknown; unreadable?: unknown; leftOut?: unknown } | null
   if (!Array.isArray(sweep?.sessions)) return { ...board, sweepError: clean(sweep?.error) || 'no answer' }
   const sessions = sweep.sessions as Listed[]
-  const leftOut = Array.isArray(sweep.leftOut) ? (sweep.leftOut as string[]) : []
+  const isWhole = !Array.isArray(sweep.unreadable) || sweep.unreadable.length === 0
+  const given = Array.isArray(sweep.leftOut) ? (sweep.leftOut as string[]) : []
+  const ended = board.leftOut.filter(name => !given.includes(name) && !sessions.some(s => s.name === name))
+  const leftOut = isWhole ? given : [...given, ...ended]
   let out: Board = {
-    ...board,
+    // One that was left out and ended leaves nothing open: what was answered there was never read.
+    ...(isWhole ? withoutNames(board, new Set(ended)) : board),
     sessions,
     leftOut,
-    known: [...new Set([...board.known, ...sessions.map(s => s.name)])],
+    known: [...new Set([...board.known, ...sessions.map(s => s.name)])].filter(name => !isWhole || !ended.includes(name)),
     detached: Array.isArray(sweep.detached) ? (sweep.detached as string[]) : [],
     missed: Array.isArray(sweep.unreadable) ? (sweep.unreadable as number[]) : [],
     sweptAt: now,
@@ -431,7 +435,10 @@ function progressOf(s: Listed, line: Line | undefined, isFresh: boolean, isNamed
 
 /** What is known of a session that is left out is kept, for it may come back to another terminal, but not drawn. */
 function withoutLeftOut(board: Board): Board {
-  const out = new Set(board.leftOut.filter(name => !board.sessions.some(s => s.name === name)))
+  return withoutNames(board, new Set(board.leftOut.filter(name => !board.sessions.some(s => s.name === name))))
+}
+
+function withoutNames(board: Board, out: Set<string>): Board {
   if (out.size === 0) return board
   const without = <T,>(of: Record<string, T>, nameOf: (key: string, value: T) => string) =>
     Object.fromEntries(Object.entries(of).filter(([key, value]) => !out.has(nameOf(key, value))))

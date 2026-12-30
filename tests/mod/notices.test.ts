@@ -56,3 +56,11 @@ test('a session list that could not be read asks for nothing, and a worker never
   await clock.advance(120_000)
   expect(w.runs.filter(a => String(a[2]).endsWith('/notice.py'))).toEqual([])
 })
+
+test('a session that is left out is told as such, but not when another one has its name', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { sweep: { ...swept(session('twin')), leftOut: ['mine', 'twin'] } })
+  await start($, clock)
+  await clock.advance(120_000)
+  const asked = w.runs.filter(a => String(a[2]).endsWith('/notice.py')).map(a => JSON.parse(a[3]!))
+  expect(asked[0]).toEqual({ mine: 'left out', twin: 'idle', coordinator: 'this session' })
+})
