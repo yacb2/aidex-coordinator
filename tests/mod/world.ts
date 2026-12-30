@@ -43,6 +43,9 @@ export type World = {
   notices: unknown
   prompts: string[]
   dropsPrompts: boolean
+  /** What the prompt box says when it is read, and every file written. */
+  box: string
+  writes: { path: string; text: string }[]
 }
 
 /** As panel.py gives a session: a question to the owner is also in `questions`, with its event. */
@@ -70,7 +73,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
     todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
-    runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
+    box: '', writes: [], runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
   const clock = mock.clock(on, { now: NOW })
@@ -116,6 +119,13 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     const out = w.todo(args)
     return ok(out)
   })
+  on('prompt.read', () => ({ value: { text: w.box, cursor: 0 } }))
+  on('fs.write', (_, e) => {
+    w.writes.push({ path: e.path, text: e.text as string })
+    return { value: undefined }
+  })
+  on('prompt.change', (_, e) => ({ text: e.text }))
+  on('prompt.edit', (_, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: 0 }))
   on('session.id', () => ({ value: 'me' }))
   on('session.root', () => ({ value: '/work/acme' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))

@@ -11,6 +11,8 @@ export type Who = {
   status?: boolean
   /** The profile asks for a row for each session, not only totals. */
   rows?: boolean
+  /** The folder where a worker says whether its prompt box is empty. */
+  drafts?: string
   tags: string
 }
 

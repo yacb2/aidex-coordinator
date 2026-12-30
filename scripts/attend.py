@@ -10,7 +10,7 @@ it is tried again, each time later, and one whose window command ended well only
 
 The second list has the sessions that reported and hold nothing of the owner's: [{"id", "name", "at"}], `at` when it last
 changed. One of them loses its window, and goes on without it, only when that window is the very one that was opened here, nothing changed
-there since, and the owner did not ask to see it. Nothing goes while the owner is at the keyboard or the mouse: it may be on the screen.
+there since, its prompt box is known to be empty, and the owner did not ask to see it. Nothing goes while the owner is at the keyboard or the mouse: it may be on the screen.
 Prints JSON: opened, taken, failed, locked.
 Exit: 0 done, 1 cannot, 2 wrong call.
 """
@@ -34,6 +34,7 @@ import window  # noqa: E402
 
 RETRY, RETRY_MOST = 60, 600  # seconds until an ask whose window did not come is tried again, doubling up to the second
 SLOW = 30  # seconds: a window command that fails after that long found a terminal that does not answer, and may have left it a request
+TOLD = 180  # seconds that what a session said of its prompt box holds: it says it each minute
 AWAY = 600  # seconds with no key and no move of the mouse after which nobody reads what is on the screen
 KINDS = ("question", "dialog")
 LIMIT = 180  # seconds for one window: above the 120 that a request to a terminal that hangs may wait, or a second one would be queued
@@ -57,6 +58,15 @@ def is_away():
         r = subprocess.run(["ioreg", "-c", "IOHIDSystem", "-r", "-k", "HIDIdleTime", "-d", "1"], capture_output=True, text=True, timeout=10)
         return int(re.search(r'"HIDIdleTime" = (\d+)', r.stdout)[1]) / 1e9 >= AWAY
     except (OSError, subprocess.SubprocessError, TypeError, ValueError):
+        return False
+
+
+def is_box_empty(session):
+    """Whether the session itself said a moment ago that no text waits in its prompt box. Untold, no."""
+    try:
+        file = prof.config() / "tmp/coordinator-drafts" / session
+        return 0 <= clock() - file.stat().st_mtime <= TOLD and file.read_text() == "empty"
+    except (OSError, ValueError):
         return False
 
 
@@ -198,7 +208,7 @@ def serve(asks, free, kept):
             continue
         if window.asked_for(s["name"]) >= ours["at"] or len(found) != 1 or found[0].get("clients") != ours["clients"]:
             del seen["ours"]  # the owner wants it, or closed it and this is another one
-        elif found[0]["updatedAt"] == s["at"] and found[0]["status"] == "idle" and is_away() and not is_locked():
+        elif found[0]["updatedAt"] == s["at"] and found[0]["status"] == "idle" and is_box_empty(s["id"]) and is_away() and not is_locked():
             ours["retry"] = clock() + RETRY_MOST
             save()
             try:

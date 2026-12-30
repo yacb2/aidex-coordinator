@@ -22,6 +22,7 @@ const TAGS_MS = 120_000 // sent again with no change: a window that was closed a
 const NOTICE_TIMEOUT_MS = 90_000 // above what notice.py gives the bridge
 const KNOWN_ASKED = 60 // of the sessions the pane ever saw, the latest
 const SAID_AT_ONCE = 10
+const DRAFT_MS = 60_000 // attend.py believes what was said in the last three minutes
 const SHOW_MS = 150_000 // a parked session has a minute to come up before its window opens
 const NEXT_TURN_MS = 2_000 // a prompt that waited for the turn starts the next one at once
 // Keys of the person's theme, so that each reads on a dark and on a light one.
@@ -61,6 +62,8 @@ let debt: string | null = null
 let pending: string[] = []
 let nextIsOwner = false
 let isFirstTurn = true
+// Whether the last change of the prompt box left a text there: the box reads as empty while something covers it.
+let isWritten = false
 
 async function run($: EngineInterface, argv: string[], timeoutMs: number) {
   return $.process.run(argv, { timeoutMs, env: { CLAUDE_PROJECT_DIR: await $.session.root() } })
@@ -118,6 +121,11 @@ function identify($: EngineInterface): Promise<Who | null> {
       if (found === null) return found
       const held = early
       early = []
+      if (found.kind === 'worker' && found.drafts) {
+        const folder = found.drafts
+        void apart($, sayDraft($, folder))
+        $.clock.every(DRAFT_MS, () => void apart($, tick('draft', () => sayDraft($, folder))))
+      }
       if (found.kind !== 'coordinator') return found
       await update($, board, (b: Board) => held.reduce((out, r) => applyReport(out, r.text, found.events, r.at), restore(b, before)))
       await openPane($, found)
@@ -131,6 +139,12 @@ function identify($: EngineInterface): Promise<Who | null> {
       asking = null
     })
   return asking
+}
+
+/** Whether the prompt box of this worker is empty, never what is in it: its window does not go while a text waits there. */
+async function sayDraft($: EngineInterface, folder: string) {
+  const { text } = await $.prompt.read()
+  await $.fs.write(`${folder}/${await $.session.id()}`, isWritten || text !== '' ? 'text' : 'empty')
 }
 
 /** Never two runs of the same work at once: one asked for during a run follows it. */
@@ -426,6 +440,17 @@ export const register: Register = on => {
       if (result.text.trim() !== '') pending = [...pending, result.text]
     }
     return result
+  })
+
+  on('prompt.edit', async ($, e, next) => {
+    const result = await next(e)
+    isWritten = result.text !== ''
+    return result
+  })
+
+  on('prompt.change', async ($, e, next) => {
+    isWritten = e.text !== ''
+    return next(e)
   })
 
   on('turn.start', async ($, e, next) => {

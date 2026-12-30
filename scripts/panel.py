@@ -124,6 +124,7 @@ def who(session_id):
             "coordinatorId": str(center.get("sessionId") or "") if shared else "",
             "events": event_names(path, p),
             "todo": bool(p["todo_command"]), "status": bool(p["status_command"]), "rows": p["pane_sessions"] == "rows",
+            "drafts": str(prof.config() / "tmp/coordinator-drafts"),
             "tags": tags if os.path.isfile(tags) else ""}
 
 
