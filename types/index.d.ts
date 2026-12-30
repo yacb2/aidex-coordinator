@@ -96,6 +96,6 @@ export type Kept = Pick<Board, 'held' | 'marks' | 'lines' | 'known'>
 
 declare module 'claude-code' {
   interface PluginState {
-    'aidex-coordinator': { board: Shaped<Board>; kept: Shaped<Kept | null> }
+    'aidex-coordinator': { board: Shaped<Board>; kept: Shaped<Kept | null>; unreached: Shaped<string[]> }
   }
 }

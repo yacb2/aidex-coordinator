@@ -149,7 +149,7 @@ test('with rows, each session has one that opens its window', async ($, on) => {
   expect(w.runs.some(a => String(a[2]).endsWith('/window.py') && a[4] === 'acme api')).toBe(true)
   await ui.press({ key: 'open:AC-12' })
   await clock.settle()
-  expect(w.toasts.join()).toContain('AC-12 is parked')
+  expect(w.toasts.join()).toContain('Waking AC-12')
 })
 
 test('with rows, what the day list has waiting on others is still counted', async ($, on) => {

@@ -40,6 +40,9 @@ export type World = {
   tools: string[]
   logs: string[]
   toasts: string[]
+  notices: unknown
+  prompts: string[]
+  dropsPrompts: boolean
 }
 
 /** As panel.py gives a session: a question to the owner is also in `questions`, with its event. */
@@ -66,7 +69,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     },
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
-    todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
+    todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
     runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
@@ -93,6 +96,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     w.inits.push(e.init ?? {})
     if (w.windowFails && String(argv[2]).endsWith('/window.py')) return { value: { ...bad.value, stderr: w.windowFails + '\n' } }
     if (String(argv[2]).endsWith('/attend.py')) return ok({ opened: [], failed: w.attendFails, locked: false })
+    if (String(argv[2]).endsWith('/notice.py')) return w.notices === 'fails' ? bad : ok(w.notices)
     if (argv[0] === 'sh' && w.tagsWaits > 0) await clock.sleep(w.tagsWaits)
     if (!String(argv[2]).endsWith('/panel.py')) return ok('')
     const [verb, ...args] = argv.slice(3)
@@ -121,7 +125,10 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     w.sends.push({ to: e.to, text: e.text })
     return w.delivered ? { isDelivered: true as const } : { isDelivered: false as const, reason: 'gone' }
   })
-  on('prompt.submit', (_, e) => (e.text === 'dropped' ? { drop: 'blocked' } : { text: e.text }))
+  on('prompt.submit', (_, e) => {
+    if (e.origin.kind === 'plugin') w.prompts.push(e.text)
+    return e.text === 'dropped' || (w.dropsPrompts && e.origin.kind === 'plugin') ? { drop: 'blocked' } : { text: e.text }
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.open', (_, e) => {

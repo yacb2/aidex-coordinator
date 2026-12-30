@@ -38,7 +38,7 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   closed sessions left open, not counted either, then how many work, wait on others, are parked or are idle. What could not be read is
   named. A question that a row of the day list stands for (the row says when it was `asked`) is drawn there alone. In doubt the row of its session stays too:
   a question with no such row, a block, a park error, an open dialog, a line that the coordinator set after the list, two live sessions with that
-  name, or a list with no time or that could not be read. A row opens its session's window or its web link; a parked one says how to wake it. `/waiting [refresh]` closes, opens or reads it
+  name, or a list with no time or that could not be read. A row brings its session's window to the front, gives it one when it has none (a parked session is woken first), or opens its web link. `/waiting [refresh]` closes, opens or reads it
   again; the coordinator corrects a row with `set_rows`, and with a `todo_command` it has `add_todo` and `close_todo`.
   These calls pass the permission check like any other: auto mode judges them, and a mode that asks asks for them.
   Each thing that waits stays until its own event settles it: a question by `POSTED`, `DONE`, the owner writing there or `set_rows`; a block also by
@@ -54,6 +54,8 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   parked): the last thing said of it and when, and what is missing. That is the newest of the coordinator's line, its last report and its last words;
   `missing` comes from `set_rows`, and for a parked one from what it waits on. One whose last report is `DONE`, with nothing after it, says
   **can be closed**, or **still open** and why; a parked one that waits for nothing says so. Then the totals at the end are left out.
+  On top it says what reaches nobody by itself: a message on the bridge that a session, live or closed, left unread for 3 minutes, and a parked session that
+  did not wake in 3 tries. The coordinator is told of each once, in a turn of its own.
   With a `status_command`, a block at the foot of the pane shows what that command prints: a title, one row for each label with its items, and how old
   the data is (in the warning colour after 10 minutes). It is read every 2 minutes and on `/waiting refresh`. When it cannot be read, one line says why.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
@@ -121,7 +123,7 @@ unless `AIDEX_COORDINATOR_PROJECT` names the project). `job.py status` says whic
 | `ports` | `[]` | shared ports `turns` always shows, for example `["3000"]` |
 | `shared_stack` | `""` | folder of the compose project that everyone shares, the one its compose file runs in; `turns` marks it as shared and it is never a turn |
 | `test_lock` | `""` | file that the end-to-end tests keep locked while they run; `sessions` says who has it, from the first line of `<file>.holder` |
-| `window_commands` | `""` | folder with `open.sh`, `attach.sh`, `detach.sh` and `close.sh`, which move sessions between terminal windows; without it `sessions` opens and closes nothing and `open` prints the command to type. An optional `tags.sh` there gets one JSON object, `{"<session>": "YOU" \| "WORK" \| "WAIT" \| ""}`, to mark the tabs |
+| `window_commands` | `""` | folder with `open.sh`, `attach.sh`, `detach.sh` and `close.sh`, which move sessions between terminal windows; without it `sessions` opens and closes nothing and `open` prints the command to type. An optional `tags.sh` there gets one JSON object, `{"<session>": "YOU" \| "WORK" \| "WAIT" \| ""}`, to mark the tabs. An optional `focus.sh <name>` brings the window of a session to the front, for a row of the pane that is pressed |
 | `tiler_space` | `""` | space that Tatami Grid tiles after each window command; not used where `tatami` is not installed |
 | `launch_settings` | `{}` | Claude Code settings file by session, for example `{"^review ": "launch/review.json"}`; the first expression that is found counts. It is looked for in the session's name; with `work:` before it, in the `--work` references; with `folder:`, in the name of the worker's folder (the project's, with no `--folder`): `{"folder:^web": "launch/web.json"}` |
 | `worker_env` | `{}` | more environment variables for a worker, besides its marker; a `~` at the start of a value is expanded. A parked session wakes with them, and with nothing else of your shell: `ANTHROPIC_MODEL` here sets the model it wakes on, else it keeps the last one of its conversation |

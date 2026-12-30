@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """notice.py '{"<session>": "<status>"}': what reaches nobody unless the coordinator acts: bridge messages that a session left unread, and
-parked sessions that do not wake. The names are those the pane knows, closed ones too.
+parked sessions that do not wake. The names are those the pane knows; the ones of the last days are kept here, for a coordinator that starts
+with an empty pane.
 notice.py --told '["<key>"]': these were said to the coordinator, so they are not new again.
 
-Prints {"items": [{"key", "text"}], "new": [keys], "error": why something could not be read, or null}. A message to a parked session is
-its watcher's, and one that is younger than WAIT may still be on its way.
+Prints {"items": [{"key", "text", "say"}], "new": [keys], "error": why something could not be read, or null}. A message to a parked session is
+its watcher's, and one that is younger than WAIT may still be on its way. `text` is for the pane. `say` is for a turn of the coordinator: it
+has no word of the message nor of an error, which somebody else wrote and a turn could take for an order.
 """
 import concurrent.futures
 import hashlib
@@ -22,9 +24,15 @@ import events  # noqa: E402
 import park  # noqa: E402
 import sweep  # noqa: E402
 
-WAIT = 3 * 60  # seconds that a message has to arrive by itself
+WAIT, WAIT_BUSY = 3 * 60, 15 * 60  # seconds that a message has to arrive by itself; a session at work reads it at its next step or later
 WAKES = 3  # failed wakes of a session after which somebody has to look
+DAYS, NAMES, TOLD = 14, 80, 1000  # how long a name that was seen is asked for, how many of them, and how many keys are kept
 AT_ONCE, LIMIT = 8, 20  # sessions asked for at the same time; seconds for each call of the bridge
+
+
+def quoted(name):
+    """A name that others chose, which cannot close its own quotes."""
+    return json.dumps(events.clean(name, 120), ensure_ascii=False)
 
 
 def ask(client, project, name):
@@ -46,11 +54,13 @@ def unread(client, project, sessions, now):
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         asked = {name: pool.submit(ask, client, project, name) for name in names}
     for name, answer in asked.items():
+        wait = WAIT_BUSY if sessions[name] in ("busy", "this session") else WAIT
         try:
             for number, sender, text, at in answer.result():
-                if at is not None and at <= (now - WAIT) * 1000:
-                    items.append({"key": f"message {number}", "text": f"message {number} from {events.clean(sender)} to {events.clean(name)} "
-                                  f"({sessions[name]}), unread for {sweep.ago(at, now).removesuffix(' ago')}: \"{events.clean(text, 160)}\""})
+                if at is not None and at <= (now - wait) * 1000:
+                    head, tail = f"message {number}", f"({events.clean(sessions[name], 20)}), unread for {sweep.ago(at, now).removesuffix(' ago')}"
+                    items.append({"key": head, "text": f"{head} from {events.clean(sender)} to {events.clean(name)} {tail}: \"{events.clean(text, 160)}\"",
+                                  "say": f"{head} from {quoted(sender)} to {quoted(name)} {tail}"})
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
             error = f"the bridge: {events.clean(e)}"
     return items, error
@@ -62,7 +72,8 @@ def asleep(folder):
         r = sweep.record(f) or {}
         if isinstance(r.get("wakes"), int) and r["wakes"] >= WAKES and isinstance(r.get("name"), str):
             items.append({"key": f"wake {f.stem} {r.get('parkedAt')}",
-                          "text": f"{events.clean(r['name'])} did not wake in {r['wakes']} tries: {events.clean(r.get('error') or 'no reason kept')}"})
+                          "text": f"{events.clean(r['name'])} did not wake in {r['wakes']} tries: {events.clean(r.get('error') or 'no reason kept')}",
+                          "say": f"{quoted(r['name'])} did not wake in {r['wakes']} tries; watch.log and the sweep say why"})
     return items
 
 
@@ -79,18 +90,22 @@ def main(args):
         path = prof.path_of({})
         p = prof.load(path)
         kept = prof.config() / f"tmp/coordinator-told-{hashlib.sha1(str(path).encode()).hexdigest()[:12]}.json"
-        told = (sweep.record(kept) or {}).get("told")
-        told = told if isinstance(told, list) else []
-        if is_told:
-            park.write(kept, json.dumps({"told": [*told, *(k for k in given if k not in told)]}))
+        old, now = sweep.record(kept) or {}, time.time()
+        told = old["told"] if isinstance(old.get("told"), list) else []
+        seen = old["names"] if isinstance(old.get("names"), dict) else {}
+        if is_told:  # never forgotten for being away for a while: a key is of one message, or of one park
+            park.write(kept, json.dumps({"told": [*told, *(k for k in given if k not in told)][-TOLD:], "names": seen}))
             return 0
+        fresh = {n: now if n not in seen or status != "closed" else seen[n] for n, status in given.items()}
+        names = {n: at for n, at in {**seen, **fresh}.items() if isinstance(at, (int, float)) and now - at < DAYS * 86400}
+        names = dict(sorted(names.items(), key=lambda x: x[1])[-NAMES:])
+        if set(names) != set(seen) or any(now - seen[n] > 3600 for n in names if names[n] == now):  # not a write for every look
+            park.write(kept, json.dumps({"told": told, "names": names}))
         items, error = asleep(prof.records(path, p)), None
         if p["bridge_client"]:
-            more, error = unread(prof.folder(path, p["bridge_client"]), path.parents[2], given, time.time())
+            more, error = unread(prof.folder(path, p["bridge_client"]), path.parents[2], {n: given.get(n, "closed") for n in names}, now)
             items += more
         keys = [i["key"] for i in items]
-        if error is None and (left := [k for k in told if k in keys]) != told:  # what is settled is forgotten
-            park.write(kept, json.dumps({"told": left}))
     except (prof.ProfileError, OSError) as e:
         print(f"notice: {e}", file=sys.stderr)
         return 1
