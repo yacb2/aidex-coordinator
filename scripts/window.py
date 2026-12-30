@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "hooks"), str(HERE)]
 import coordinator_profile as prof  # noqa: E402
+import sweep  # noqa: E402
 
 VERBS = ("open", "attach", "detach", "close")
 WAIT = 5  # seconds: the tiler sees a new or closed window a moment after the command returns
@@ -42,13 +43,13 @@ def names(holder, name):
 
 def why_not(verb, name, keep):
     """Why the session cannot be closed or detached now, or ''."""
-    sweep = look("sweep.py", name)
-    if sweep is None:
+    swept = look("sweep.py", name)
+    if swept is None:
         return "the sweep failed, so its status is unknown"
-    found = sweep["sessions"]
+    found = swept["sessions"]
     if len(found) != 1:
         return f"{len(found)} sessions have exactly that name"
-    if found[0].get("window") in prof.load(prof.path_of({}))["leave_out_terminals"]:
+    if sweep.left_out(found[0], prof.load(prof.path_of({}))):
         return f"the owner works with it in {found[0]['window']}, which the profile leaves out"
     status = found[0]["status"]
     if status == "parked":

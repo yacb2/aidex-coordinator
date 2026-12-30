@@ -285,6 +285,19 @@ class Windows(Base):
                 d = self.data()
                 self.assertEqual((d["sessions"][0]["window"], d["detached"]), want)
 
+    def test_a_session_is_left_out_only_when_all_that_shows_it_is(self):
+        def p(parent, comm, command=None):
+            return parent, START, comm, command or comm
+        slot = {10: p(20, "claude"), 20: p(1, "abduco", "abduco -n slot-1 claude")}
+        zed = {30: p(31, "abduco", "abduco -a slot-1"), 31: p(1, "/x/zed")}
+        ghostty = {40: p(41, "abduco", "abduco -a slot-1"), 41: p(1, "/x/ghostty")}
+        ssh = {50: p(51, "abduco", "abduco -a slot-1"), 51: p(1, "sshd")}
+        for procs, out in ((slot, False), ({**slot, **zed}, True), ({**slot, **zed, **ghostty}, False), ({**slot, **ghostty, **zed}, False),
+                           ({**slot, **zed, **ssh}, False), ({10: p(31, "claude"), 31: p(1, "/x/zed")}, True)):
+            s = {"terminals": sweep.window_of(10, procs)[2]}
+            self.assertEqual(sweep.left_out(s, {"leave_out_terminals": ["zed"]}), out, procs)
+            self.assertFalse(sweep.left_out(s, {"leave_out_terminals": []}))
+
 
 class Parked(Base):
     def test_a_parked_session_says_what_wakes_it(self):

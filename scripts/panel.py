@@ -231,14 +231,14 @@ def sweep_data():
         swept = json.loads(out)
         p = profile()[1]
         own = p["event_names"]
-        out = [s["name"] for s in swept["sessions"] if s.get("window") in p["leave_out_terminals"]]
+        out = [s["name"] for s in swept["sessions"] if sweep.left_out(s, p)]
         keys = ("name", "id", "status", "waitingFor", "updatedAt", "text", "textAt", "ownerAt", "report", "error", "waitsOn", "partial", "lastText", "lastTextAt")
         sessions = [{**{k: s.get(k) for k in keys},
                      "questions": [{"event": e, "label": own.get(e, e), "body": q["body"], "at": q["at"]}
                                    for e, q in s["questions"].items()],
                      "asks": [{"group": g, "at": r["at"], "text": r["text"]} for g, r in day.session_rows([s], own)]}
-                    for s in swept["sessions"] if s.get("window") not in p["leave_out_terminals"]]
-        return {"sessions": sessions, "leftOut": [n for n in out if n not in [s["name"] for s in sessions]], "detached": swept["detached"], "unreadable": swept["unreadable"]}
+                    for s in swept["sessions"] if not sweep.left_out(s, p)]
+        return {"sessions": sessions, "leftOut": out, "detached": swept["detached"], "unreadable": swept["unreadable"]}
     except (ValueError, KeyError, TypeError, AttributeError, prof.ProfileError) as e:
         return {"error": f"sweep.py gave what cannot be read: {type(e).__name__}: {e}"[:200]}
 

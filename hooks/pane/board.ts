@@ -150,15 +150,11 @@ export function applySweep(board: Board, answer: unknown, now: number): Board {
   if (!Array.isArray(sweep?.sessions)) return { ...board, sweepError: clean(sweep?.error) || 'no answer' }
   const sessions = sweep.sessions as Listed[]
   const leftOut = Array.isArray(sweep.leftOut) ? (sweep.leftOut as string[]) : []
-  const without = <T>(of: Record<string, T>, nameOf: (key: string, value: T) => string) =>
-    Object.fromEntries(Object.entries(of).filter(([key, value]) => !leftOut.includes(nameOf(key, value))))
   let out: Board = {
     ...board,
     sessions,
     leftOut,
-    held: without(board.held, (_, h) => h.name),
-    lines: without(board.lines, name => name),
-    known: [...new Set([...board.known, ...sessions.map(s => s.name)])].filter(name => !leftOut.includes(name)),
+    known: [...new Set([...board.known, ...sessions.map(s => s.name)])],
     detached: Array.isArray(sweep.detached) ? (sweep.detached as string[]) : [],
     missed: Array.isArray(sweep.unreadable) ? (sweep.unreadable as number[]) : [],
     sweptAt: now,
@@ -433,7 +429,20 @@ function progressOf(s: Listed, line: Line | undefined, isFresh: boolean, isNamed
   }
 }
 
-export function view(board: Board, now: number): View {
+/** What is known of a session that is left out is kept, for it may come back to another terminal, but not drawn. */
+function withoutLeftOut(board: Board): Board {
+  const out = new Set(board.leftOut.filter(name => !board.sessions.some(s => s.name === name)))
+  if (out.size === 0) return board
+  const without = <T,>(of: Record<string, T>, nameOf: (key: string, value: T) => string) =>
+    Object.fromEntries(Object.entries(of).filter(([key, value]) => !out.has(nameOf(key, value))))
+  return {
+    ...board, held: without(board.held, (_, h) => h.name), lines: without(board.lines, name => name), marks: without(board.marks, name => name),
+    known: board.known.filter(name => !out.has(name)),
+  }
+}
+
+export function view(whole: Board, now: number): View {
+  const board = withoutLeftOut(whole)
   const byName = new Map<string, Listed[]>()
   for (const s of board.sessions) byName.set(s.name, [...(byName.get(s.name) ?? []), s])
   const day = board.day
@@ -651,7 +660,7 @@ export function freeOf(board: Board, now: number): { id: string; name: string; a
   const { groups } = view(board, now)
   const inDay = new Set((board.day?.items ?? []).flatMap(i => [...i.named, ...(i.session === null ? [] : [i.session])]))
   return board.sessions.flatMap(s => {
-    const isFree = s.id !== null && s.status === 'idle' && !board.detached.includes(s.name) && board.sessions.filter(o => o.name === s.name).length === 1
+    const isFree = s.id !== null && s.status === 'idle' && !board.leftOut.includes(s.name) && !board.detached.includes(s.name) && board.sessions.filter(o => o.name === s.name).length === 1
       && groups[s.name] !== 'needs' && !inDay.has(s.name) && !s.asks.some(a => a.group === 'owner' || a.group === 'maybe')
       && s.report?.at != null && REPORTED.includes(s.report.event) && s.report.at > (s.ownerAt ?? 0)
       && s.updatedAt !== null && now - s.updatedAt > FREE_MS
@@ -669,7 +678,7 @@ export function age(at: number | null, now: number): string {
  *  too. A report that the owner may have answered and a line of the coordinator open no window, and a name that two sessions have says no one window. A parked one is told too: its window went with the park, not by the owner. */
 export function asksOf(board: Board): Ask[] {
   return board.sessions.flatMap(s => {
-    if (s.id === null || board.sessions.filter(o => o.name === s.name).length > 1) return []
+    if (s.id === null || board.leftOut.includes(s.name) || board.sessions.filter(o => o.name === s.name).length > 1) return []
     const times = Object.values(board.held).filter(h => h.name === s.name && classOf(h.kind) === 'question').map(h => h.at)
     const last = s.asks.find(a => a.group === 'maybe' && a.at !== null && a.at === s.textAt)?.at ?? 0
     const isReported = s.report?.at != null && last - s.report.at < FREE_MS // the same turn, as far as anybody can tell

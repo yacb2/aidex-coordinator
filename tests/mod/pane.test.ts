@@ -519,7 +519,7 @@ test('a button that reached the drawing with another scheme opens nothing', asyn
       value: {
         shape: 'board-6',
         value: {
-          held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], sweptAt: null, sweepError: null, dayError: null, status: null,
+          held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], leftOut: [], sweptAt: null, sweepError: null, dayError: null, status: null,
           day: { isApp: true, items: [item], waiting: 0, unread: 0, lines: [], unavailable: [], at: null, notice: null },
         },
       },
@@ -956,7 +956,10 @@ test('of a session that is left out nothing is kept, drawn or told, also what wa
   b = applySweep(b, { ...swept(session('AC-12')), leftOut: ['mine'] }, NOW)
   const v = view(b, NOW)
   expect([v.entries, v.closed, Object.keys(v.groups)]).toEqual([[], [], ['AC-12']])
-  expect(b.known).toEqual(['AC-12'])
-  b = applyReport(b, '[mine] NEEDS-OWNER: again', EVENTS, NOW)
-  expect(view(applySweep(b, { ...swept(session('AC-12')), leftOut: ['mine'] }, NOW), NOW).entries).toEqual([])
+  const again = applyReport(b, '[mine] NEEDS-OWNER: again', EVENTS, NOW)
+  expect(view(again, NOW).entries).toEqual([])
+  // Back in another terminal, with what the coordinator said of it.
+  expect(view(applySweep(b, swept(session('mine'), session('AC-12')), NOW), NOW).entries.map(e => e.title)).toEqual(['mine'])
+  // Its name is another session's too: that one is drawn.
+  expect(view(applySweep(b, { ...swept(session('mine')), leftOut: ['mine'] }, NOW), NOW).entries).toHaveLength(1)
 })

@@ -99,6 +99,15 @@ class Sessions(Base):
                 self.assertEqual(groups, {group: [("a", text)]} if group else {})
                 self.assertEqual(d["at_work"], [] if group else ["a"])
 
+    def test_one_in_a_terminal_that_is_left_out_is_not_told(self):
+        mine = [session("mine", report=report("NEEDS-OWNER"), terminals=["zed"]), session("quiet", text="", terminals=["zed"]), session("editing", status="busy", terminals=["zed"])]
+        self.swept["sessions"] = [*mine, session("AC-1", report=report("NEEDS-OWNER"), terminals=["ghostty"])]
+        self.assertIn("mine", json.dumps(self.groups()[1]))
+        self.profile(leave_out_terminals=["zed"])
+        groups, d = self.groups()
+        self.assertEqual([where for where, _ in groups["owner"]], ["AC-1"])
+        self.assertFalse(any(name in json.dumps(d) for name in ("mine", "quiet", "editing")), d)
+
     def test_a_session_with_two_things(self):
         for later, group in (("BLOCKED", "blocked"), ("NEEDS-TOOL", "blocked"), ("PAGE-READY", "owner")):
             self.swept["sessions"] = [session("a", report=report(later, 2000, "port 3000"), before=report("NEEDS-OWNER"))]

@@ -143,18 +143,19 @@ def build(p, project):
     else:
         unavailable.append("the tracker: the profile names no tracker_command")
     groups = {g: [] for g in GROUPS}
-    for group, row in session_rows([s for s in sessions if s.get("window") not in p["leave_out_terminals"]], p["event_names"]):
+    told = [s for s in sessions if not sweep.left_out(s, p)]
+    for group, row in session_rows(told, p["event_names"]):
         groups[group].append(row)
     asking = {r["where"] for r in groups["owner"]}
     for group, row in change_rows(found, sessions, asking):
         groups[group].append(row)
-    unavailable += [f"what {s['name']} said, it could not be read or it said nothing yet" for s in sessions
+    unavailable += [f"what {s['name']} said, it could not be read or it said nothing yet" for s in told
                     if s["partial"] or not s["text"] and not s["report"]]
     for rows in groups.values():
         rows.sort(key=lambda r: r["at"] or 0)
     groups["owner"] += [{"where": "tracker", "at": at, "url": "", "text": quoted(text)} for at, text in map(noted, lines)]
     listed = {r["where"] for rows in groups.values() for r in rows}
-    return {"groups": groups, "at_work": sorted(s["name"] for s in sessions if s["name"] not in listed), "unavailable": unavailable}
+    return {"groups": groups, "at_work": sorted(s["name"] for s in told if s["name"] not in listed), "unavailable": unavailable}
 
 
 def render(day, now):

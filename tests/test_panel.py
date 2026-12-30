@@ -261,13 +261,13 @@ class Data(Base):
         self.assertEqual(got["id"], "s1")
 
     def test_sessions_in_a_terminal_that_is_left_out_are_only_named(self):
-        rows = [swept("a"), swept("mine", window="zed"), swept("b", window="none"), swept("twin"), swept("twin", window="zed", id="t2")]
+        rows = [swept("a"), swept("mine", terminals=["zed"]), swept("b", window="none"), swept("twin"), swept("twin", terminals=["zed"], id="t2"), swept("both", terminals=["ghostty", "zed"])]
         self.answers["sweep.py"] = (0, json.dumps({"sessions": rows, "detached": ["b"], "unreadable": []}))
         got = self.call("data", "sessions")["sweep"]
-        self.assertEqual((len(got["sessions"]), got["leftOut"]), (5, []))
+        self.assertEqual((len(got["sessions"]), got["leftOut"]), (6, []))
         self.profile(leave_out_terminals=["zed"])
         got = self.call("data", "sessions")["sweep"]
-        self.assertEqual(([s["name"] for s in got["sessions"]], got["leftOut"]), (["a", "b", "twin"], ["mine"]))
+        self.assertEqual(([s["name"] for s in got["sessions"]], got["leftOut"]), (["a", "b", "twin", "both"], ["mine", "twin"]))
 
     def test_the_sweep_carries_what_could_not_be_read(self):
         self.answers["sweep.py"] = (0, json.dumps({"sessions": [swept("a", partial=True)], "detached": [], "unreadable": []}))
