@@ -217,11 +217,12 @@ def park(args, now):
     return 0
 
 
-def keep_result(f, s):
+def keep_result(f, s, parked_at):
     """What a turn that the owner did not begin wrote at length goes in the record, for its window is about to close."""
     try:
-        r, found = sweep.record(f), sweep.unseen_result(transcript_of(s))
-        if r and found and r.get("lastText") != found[0]:
+        found = sweep.unseen_result(transcript_of(s))
+        r = sweep.record(f)  # after the long read, just before the write: a newer park has its own helper
+        if r and found and r.get("parkedAt") == parked_at and r.get("lastText") != found[0]:
             write(f, json.dumps({**r, "lastText": found[0], "lastTextAt": found[1]}, indent=1))
     except Exception as e:  # it never stops the park
         log(f"{s['name']}: its last text was not kept: {type(e).__name__}: {e}")
@@ -271,7 +272,7 @@ def leave(pid, parked_at):
         if asked and asked["at"] >= since:
             why = "it asked the owner something after it parked"
             break
-        keep_result(f, now)
+        keep_result(f, now, parked_at)
         if p["window_commands"]:
             r = subprocess.run([sys.executable, "-I", str(HERE / "window.py"), "close", "--keep", s["name"]], capture_output=True, text=True)
             why = f"the close was refused: {r.stderr.strip()[-300:]}"

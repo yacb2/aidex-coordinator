@@ -24,7 +24,7 @@ import turns  # noqa: E402
 TAILS = (2 * 1024 * 1024, 16 * 1024 * 1024)
 SHOWN = 300  # characters of a text in the list; --json has it whole
 LONG, KEPT = 15, 4000  # lines that make a text a result; characters of it that a park keeps
-TABLE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*\|[\s|:-]*$", re.M)
+TABLE = re.compile(r"^\s*\|?\s*:?-+:?\s*\|[\s|:-]*$", re.M)
 ASKS = ("NEEDS-OWNER", "PAGE-READY", "BLOCKED")
 QUESTIONS = ASKS[:2]  # to the owner
 STATES = (*ASKS, "NEEDS-TOOL", "POSTED", "UPDATE", "DONE")  # the reports that say how a session is
@@ -170,8 +170,9 @@ def unseen_result(path):
                         found = text if len(text) <= KEPT else text[-KEPT:].partition("\n")[2] or text[-KEPT:], rec.get("timestamp")
                         break
             # A result of a tool, a skill that was loaded and the summary of a compaction are inside a turn.
-            elif rec.get("type") == "user" and not rec.get("isCompactSummary") and (rec.get("origin") or not rec.get("isMeta")
-                                                                                     and isinstance(rec["message"]["content"], str)):
+            elif rec.get("type") == "user" and not rec.get("isCompactSummary") and (
+                    rec.get("origin") or rec.get("promptSource") == "system"  # a schedule, or a notice of Claude Code
+                    or not rec.get("isMeta") and isinstance(rec["message"]["content"], str)):
                 return found
         except (ValueError, KeyError, TypeError, AttributeError):
             continue

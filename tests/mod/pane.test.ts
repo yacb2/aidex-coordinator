@@ -934,3 +934,15 @@ test('what a parked session wrote while nobody was there is listed for a day, ou
   expect(wrote({ lastTextAt: NOW - 24 * 3_600_000 - 1 }).results).toEqual([])
   expect(wrote({ lastText: null }).results).toEqual([])
 })
+
+test('the text kept for a parked session is drawn in a section of its own, and pressing it opens the session', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { sweep: swept(session('AC-12', { status: 'parked', lastText: 'What I found\nmore', lastTextAt: NOW - 60_000 })) })
+  await start($, clock)
+  const { text, ui, buttons } = await screen($)
+  expect(text).toContain('WRITTEN WHILE YOU WERE AWAY')
+  expect(text).toContain('What I found')
+  expect(text).not.toContain('more')
+  expect(buttons.length).toBeGreaterThan(0)
+  await ui.press({ key: 'open:AC-12' })
+  expect(w.runs.filter(a => String(a[2]).endsWith('/window.py')).map(a => a.slice(3))).toEqual([['show', 'AC-12']])
+})

@@ -355,22 +355,34 @@ class Leaving(Base):
         long, start = "\n".join(f"line {n}" for n in range(15)), {"type": "user", "origin": {"kind": "peer"}, "message": {"content": "look at it"}}
         def text(*blocks):
             return {"type": "assistant", "timestamp": "2026-12-24T11:59:00Z", "message": {"content": [{"type": "text", "text": b} for b in blocks]}}
+        cron = {"type": "user", "isMeta": True, "promptSource": "system", "message": {"content": "Hourly check"}}
         inside = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}}
         for records, kept in (([owner("2026-12-24T09:00:00Z"), text("old"), start, text(long), inside, text("Parked.")], long),
                               ([start, text(long.replace("line 0\n", ""))], None), ([start, text("| a |\n|---|\n| b |")], "| a |\n|---|\n| b |"),
                               ([start, text("a\n---\nb")], None), ([owner("2026-12-24T09:00:00Z"), text(long)], None),
                               ([start, owner("2026-12-24T09:00:00Z"), text(long)], None), ([start, text(long), start, text("Nothing new.")], None),
+                              ([owner("2026-12-24T09:00:00Z"), cron, text(long)], long), ([start, text(long), cron, text("Nothing new.")], None),
+                              ([start, text("| a | b |\n|:-:|:-:|\n| 1 | 2 |")], "| a | b |\n|:-:|:-:|\n| 1 | 2 |"),
                               ([text(long)], None), ([start, {"type": "user", "isMeta": True, "message": {"content": "a skill"}}, text(long)], long)):
             with self.subTest(records=records):
                 self.session(self.child.pid, *records, status="idle")
                 park.write(park.folder() / "s1.json", json.dumps({"name": "AC-12 form", "parkedAt": self.parked_at}))
-                park.keep_result(park.folder() / "s1.json", {"name": "AC-12 form", "sessionId": "s1", "cwd": str(self.project)})
+                park.keep_result(park.folder() / "s1.json", {"name": "AC-12 form", "sessionId": "s1", "cwd": str(self.project)}, self.parked_at)
                 self.assertEqual(self.record().get("lastText"), kept)
         self.assertEqual(self.record()["lastTextAt"], "2026-12-24T11:59:00Z")
         self.session(self.child.pid, start, text("first\n" * 2000), status="idle")
         with mock.patch.object(park, "LIMIT", 5), mock.patch.object(park, "POLL", 0.1):
             self.assertEqual(self.leave()[:2], (True, True))
         self.assertTrue(3900 < len(self.record()["lastText"]) <= 4000 and self.record()["lastText"].startswith("first\n"))
+
+    def test_the_text_goes_in_no_newer_park(self):
+        f = park.folder() / "s1.json"
+        def newer(path):
+            park.write(f, json.dumps({"parkedAt": "2026-12-24T12:05:00.000Z", "targets": [["pr", "acme/shop#1"]]}))
+            return "text", "2026-12-24T11:59:00Z"
+        with mock.patch.object(park.sweep, "unseen_result", newer):
+            park.keep_result(f, {"name": "AC-12 form", "sessionId": "s1", "cwd": str(self.project)}, self.parked_at)
+        self.assertEqual(self.record(), {"parkedAt": "2026-12-24T12:05:00.000Z", "targets": [["pr", "acme/shop#1"]]})
 
     def test_a_text_that_cannot_be_kept_stops_nothing(self):
         with mock.patch.object(park, "LIMIT", 5), mock.patch.object(park, "POLL", 0.1), mock.patch.object(park.sweep, "unseen_result", side_effect=OSError("x")):
