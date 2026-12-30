@@ -33,6 +33,9 @@ test('it asks for each session the pane knows, this one too, and goes when it is
   const asked = w.runs.filter(a => String(a[2]).endsWith('/notice.py')).map(a => JSON.parse(a[3]!))
   expect(asked[0]).toEqual({ 'AC-12': 'parked', coordinator: 'this session' })
   expect(asked[1]).toEqual({ 'AC-12': 'closed', coordinator: 'this session' })
+  // By their ids it looks for those stopped at a prompt: two sessions may have one name.
+  const ids = w.runs.filter(a => String(a[2]).endsWith('/notice.py')).map(a => JSON.parse(a[4]!))
+  expect(ids.slice(0, 2)).toEqual([['AC-12'], []])
   const text = (await screen($)).text
   expect(text).not.toContain('message 7')
   expect(text).toContain('Unread messages not looked at: the bridge: down')

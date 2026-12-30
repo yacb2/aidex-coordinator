@@ -75,6 +75,63 @@ class Notices(unittest.TestCase):
         got = self.call(**{"AC-1": "closed"})
         self.assertEqual((len(got["items"]), got["new"]), (1, []))
 
+    def live(self, pid, name, since, status="waiting", waiting="permission prompt", start="Thu Jan 14 09:00:00 2027"):
+        folder = self.tmp / "config/sessions"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": f"s{pid}", "name": name, "procStart": "Thu Jan 14 09:00:00 2027",
+                                                        "status": status, "waitingFor": waiting, "statusUpdatedAt": since, "updatedAt": NOW * 1000}))
+        self.procs = {**getattr(self, "procs", {}), pid: (1, start, "claude", "claude")}
+
+    def stopped(self, *ids, processes=None):
+        with mock.patch.object(notice.turns, "processes", processes or (lambda run: (True, self.procs))):
+            return self.main(json.dumps({"AC-9": "idle"}), json.dumps(list(ids)))
+
+    def test_a_session_stopped_at_a_permission_prompt_is_told_once(self):
+        ten = (NOW - 600) * 1000
+        self.live(31, 'AC "1"\u202e', ten)
+        got = self.stopped("s31")
+        self.assertEqual([i["text"] for i in got["items"]], ['AC "1" has been stopped at a permission prompt for 10m: only a person can answer it, in its window'])
+        self.assertEqual([i["say"] for i in got["items"]], ['"AC \\"1\\"" has been stopped at a permission prompt for 10m: only a person can answer it, in its window'])
+        self.assertEqual(got["new"], [f"prompt s31 {ten}"])
+        self.main("--told", json.dumps(got["new"]))
+        self.assertEqual(self.stopped("s31")["new"], [])
+        self.live(31, "AC-1", ten - 1000)  # another prompt
+        self.assertEqual(len(self.stopped("s31")["new"]), 1)
+
+    def test_who_is_not_stopped_at_a_prompt(self):
+        old = (NOW - 3600) * 1000
+        for label, more in [
+            ("younger than ten minutes", {"since": (NOW - 599) * 1000}), ("a question", {"waiting": "input needed"}),
+            ("another dialog", {"waiting": "dialog open"}), ("it went on, and the file still names the prompt", {"status": "busy"}),
+            *((f"a time of {t!r}", {"since": t}) for t in (None, "soon", True, 0, -5, float("-inf"), float("nan"), -10**400)),
+            ("its process is gone, and the number is another's", {"start": "Thu Jan 14 09:00:01 2027"}),
+        ]:
+            with self.subTest(label):
+                self.live(31, "AC-1", **{"since": old, **more})
+                self.assertEqual(self.stopped("s31")["items"], [])
+
+    def test_only_the_sessions_of_this_pane_count_whatever_their_names(self):
+        old = (NOW - 3600) * 1000
+        self.live(31, "AC-1", old)  # left out, or of another project
+        self.live(32, "AC-1", old, waiting="sandbox request")
+        self.assertEqual([k.split()[1] for k in self.stopped("s32")["new"]], ["s32"])
+        self.assertEqual(self.stopped()["items"], [])
+        self.assertEqual(len(self.stopped("s31", "s32")["items"]), 2)
+
+    def test_one_that_goes_on_during_the_look_is_not_stopped(self):
+        self.live(31, "AC-1", 1000)
+
+        def processes(run):
+            self.live(31, "AC-1", 1000, status="busy", waiting=None)
+            return True, self.procs
+        self.assertEqual(self.stopped("s31", processes=processes)["items"], [])
+
+    def test_no_process_is_looked_at_when_nobody_waits(self):
+        self.live(31, "AC-1", 1, status="busy", waiting=None)
+        self.assertEqual(self.stopped("s31", processes=mock.Mock(side_effect=AssertionError))["items"], [])
+        self.live(31, "AC-1", 1)
+        self.assertEqual(self.stopped("s31", processes=lambda run: (False, self.procs))["items"], [])
+
     def test_what_was_told_is_not_new_again_whatever_was_asked_between(self):
         self.box("AC-1", (7, "x", "2027-01-15T07:00:00Z"))
         self.main("--told", '["message 7"]')

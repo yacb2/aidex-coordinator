@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""notice.py '{"<session>": "<status>"}': what reaches nobody unless the coordinator acts: bridge messages that a session left unread, and
-parked sessions that do not wake, or that no watcher looks at. The names are those the pane knows; the ones of the last days are kept here, for a coordinator that starts
+"""notice.py '{"<session>": "<status>"}' ['["<id>"]']: what reaches nobody unless the coordinator acts: bridge messages that a session left unread,
+parked sessions that do not wake, or that no watcher looks at, and live ones stopped at a permission prompt, which cannot speak: of those only the ones
+whose session id is in the list. The names are those the pane knows; the ones of the last days are kept here, for a coordinator that starts
 with an empty pane.
 notice.py --told '["<key>"]': these were said to the coordinator, so they are not new again.
 
@@ -24,10 +25,12 @@ import coordinator_profile as prof  # noqa: E402
 import events  # noqa: E402
 import park  # noqa: E402
 import sweep  # noqa: E402
+import turns  # noqa: E402
 import watch  # noqa: E402
 
 WAIT, WAIT_BUSY = 3 * 60, 15 * 60  # seconds that a message has to arrive by itself; a session at work reads it at its next step or later
 AWAKE, LOOKS = 5 * 60, 4 * 60  # seconds that a late watcher has to end a pass, for the computer may have slept; and between two looks of a computer that did not
+STOPPED, PROMPTS = 10 * 60, ("permission prompt", "sandbox request")  # seconds at one of these; a question is reported by who asks it
 WAKES = 3  # failed wakes of a session after which somebody has to look
 DAYS, NAMES, TOLD = 14, 80, 1000  # how long a name that was seen is asked for, how many of them, and how many keys are kept
 LEFT_OUT = "left out"  # the status of a session that the profile leaves out of the pane
@@ -110,6 +113,23 @@ def asleep(folder, seen, now):
     return items
 
 
+def stopped(ids, now):
+    """Live sessions that wait at a permission prompt: no turn of theirs runs, so none of them can report it. By id: another session, of
+    another project or left out by the profile, may have the same name."""
+    def waits(s):
+        since = s.get("statusUpdatedAt")
+        return (s.get("status") == "waiting" and s.get("waitingFor") in PROMPTS and isinstance(s.get("name"), str)
+                and s.get("sessionId") in ids and type(since) is int and 0 < since <= (now - STOPPED) * 1000)
+
+    files = [f for f in sorted((prof.config() / "sessions").glob("*.json")) if f.stem.isdigit() and waits(sweep.record(f) or {})]
+    items, (ok, procs) = [], turns.processes(sweep.run_utc) if files else (False, {})
+    for s in filter(None, (park.registered(int(f.stem), procs) for f in files)) if ok else []:
+        if waits(s):  # read again: it may have gone on since
+            what = f"has been stopped at a {s['waitingFor']} for {sweep.ago(s['statusUpdatedAt'], now).removesuffix(' ago')}: only a person can answer it, in its window"
+            items.append({"key": f"prompt {s.get('sessionId')} {s['statusUpdatedAt']}", "text": f"{events.clean(s['name'])} {what}", "say": f"{quoted(s['name'])} {what}"})
+    return items
+
+
 def unwatched(folder, seen, now):
     """That the watcher of the parked sessions ends no pass, while there are any."""
     try:
@@ -136,8 +156,9 @@ def unwatched(folder, seen, now):
 def main(args):
     is_told = args[:1] == ["--told"]
     try:
-        given = json.loads(args[-1])
-        if len(args) != 1 + is_told or not isinstance(given, list if is_told else dict):
+        given = json.loads(args[is_told])
+        ids = json.loads(args[1]) if len(args) == 2 and not is_told else []
+        if len(args) > 2 or not isinstance(given, list if is_told else dict) or not isinstance(ids, list):
             raise ValueError
     except (IndexError, ValueError):
         print(__doc__, file=sys.stderr)
@@ -163,6 +184,7 @@ def main(args):
             names.update(left)
             folder = prof.records(path, p)
             items = [*unwatched(folder, seen, now), *asleep(folder, seen, now)]
+        items += stopped(ids, now)
         error = None
         if p["bridge_client"]:
             more, error = unread(prof.folder(path, p["bridge_client"]), path.parents[2], {n: given.get(n, "not listed") for n in names}, now)

@@ -22,7 +22,7 @@ const ATTEND_TIMEOUT_MS = 600_000 // several windows, one after the other
 const STATUS_TIMEOUT_MS = 90_000 // above what panel.py gives status_command
 const LABEL_COLUMNS = 9
 const TAGS_MS = 120_000 // sent again with no change: a window that was closed and opened again has lost its mark
-const NOTICE_TIMEOUT_MS = 90_000 // above what notice.py gives the bridge
+const NOTICE_TIMEOUT_MS = 150_000 // above what notice.py gives the bridge and two looks at the processes
 const KNOWN_ASKED = 60 // of the sessions the pane ever saw, the latest
 const SAID_AT_ONCE = 10
 const INBOX_MS = 1_000
@@ -276,7 +276,7 @@ async function readNotices($: EngineInterface, self: Who) {
     ...Object.fromEntries(b.sessions.map(s => [s.name, s.status])),
     [self.name]: 'this session',
   }
-  const out = await run($, [...script($, 'notice.py'), JSON.stringify(names)], NOTICE_TIMEOUT_MS)
+  const out = await run($, [...script($, 'notice.py'), JSON.stringify(names), JSON.stringify(b.sessions.map(s => s.id))], NOTICE_TIMEOUT_MS)
   if (out.exitCode !== 0) throw new Error(`unread messages not looked at: ${lastLine(out.stderr) ?? `exit ${out.exitCode}`}`)
   const { items, new: fresh, error } = JSON.parse(out.stdout) as { items: { key: string; text: string; say: string }[]; new: string[]; error: string | null }
   const lines = [...items.map(i => clean(i.text)), ...(error === null ? [] : [`Unread messages not looked at: ${clean(error)}`])]
