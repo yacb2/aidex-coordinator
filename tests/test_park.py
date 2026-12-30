@@ -132,7 +132,7 @@ class Parking(Base):
 
     def test_from_a_worktree_the_values_are_those_of_the_main_checkout(self):
         main, records = self.tmp / "main", self.tmp / "records"
-        (main / ".context/profiles").mkdir(parents=True)
+        shutil.copytree(self.project / ".context/profiles", main / ".context/profiles")
         (main / ".context/profiles/coordinator.local.json").write_text(json.dumps({"parked_folder": str(records)}))
         (self.project / ".git").write_text(f"gitdir: {main}/.git/worktrees/acme\n")
         code, out = self.call(*WAIT)

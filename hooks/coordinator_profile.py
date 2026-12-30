@@ -50,9 +50,19 @@ class ProfileError(Exception):
 
 def path_of(payload):
     project = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
-    path = pathlib.Path(project) / ".context/profiles/coordinator.json"
-    given = os.environ.get(PROJECT)
-    return pathlib.Path(given) / ".context/profiles/coordinator.json" if given and not exists(path) else path
+    return shared(os.environ.get(PROJECT) or project)
+
+
+def shared(project):
+    """The profile of a folder: that of its main checkout, never that of a worktree. A profile names commands that run with nobody asked,
+    the watcher's too, and a worktree holds whatever branch is being looked at. load() says it when the main checkout cannot be found."""
+    own = pathlib.Path(project)
+    try:
+        main = main_checkout(own)
+        own = own if main == own.resolve() else main
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return own / ".context/profiles/coordinator.json"
 
 
 def exists(path):
@@ -67,13 +77,22 @@ def exists(path):
 
 
 def main_checkout(project):
-    """The same folder in the main checkout when it is in a git worktree, which has no ignored files; else the folder itself."""
+    """The same folder in the main checkout when it is in a git worktree, which has no ignored files; else the folder itself.
+    ValueError for a worktree with no main checkout that can be told: of a bare repository, or of one whose .git is elsewhere."""
     project = project.resolve()
     for top in (project, *project.parents):
         git = top / ".git"
         if git.is_file():
-            m = re.fullmatch(r"gitdir: (.+)/\.git/worktrees/[^/\n]+\n?", os.fsdecode(git.read_bytes()))
-            return pathlib.Path(os.path.normpath(top / m[1])) / project.relative_to(top) if m else project
+            text = os.fsdecode(git.read_bytes())
+            m = re.fullmatch(r"gitdir: (.+)/\.git/worktrees/[^/\n]+\n?", text)
+            if m:
+                return pathlib.Path(os.path.normpath(top / m[1])) / project.relative_to(top)
+            m = re.fullmatch(r"gitdir: (.+)\n?", text)
+            admin = top / m[1] if m else None
+            # git writes `commondir` for a worktree alone; when the repository is gone, the path is all that tells.
+            if admin and ((admin / "commondir").is_file() or admin.parent.name == "worktrees" and not admin.is_dir()):
+                raise ValueError("a worktree of a repository with no main checkout")
+            return project
         if git.is_dir():
             break
     return project
@@ -139,6 +158,10 @@ def checked(path):
             given[key] = [os.path.expanduser(a) for a in given[key]]
     if given.get("claude_command") == []:
         raise ProfileError(f"{path}: 'claude_command' is empty")
+    # It runs in the worker's folder, where a file of the project may be that of somebody's branch.
+    words = given.get("claude_command", [])
+    if any(a.startswith(("./", "../")) or (n or "/" in a) and not a.startswith("/") and (path.parents[2] / a).exists() for n, a in enumerate(words)):
+        raise ProfileError(f"{path}: 'claude_command' takes a path that is absolute or starts with ~")
     if "worker_env" in given:
         given["worker_env"] = {k: os.path.expanduser(v) for k, v in given["worker_env"].items()}
     folders = {"parked_folder": [given["parked_folder"]] if given.get("parked_folder") else [], "other_parked_folders": given.get("other_parked_folders", [])}

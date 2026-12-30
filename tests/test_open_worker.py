@@ -287,7 +287,40 @@ class Launch(Base):
         shutil.copytree(self.tmp / ".context/profiles", self.tmp / "web/.context/profiles")
         argv = self.open("--folder", "web")[1]
         self.assertEqual(argv[:5], ["--env", "TRACE=a b=c", "--env", "ACME_WORKER=hub", str(self.tmp / "web")])
+        with mock.patch.dict(os.environ, {"AIDEX_COORDINATOR_PROJECT": str(self.tmp)}):  # its own was lent to it
+            self.assertIn("AIDEX_COORDINATOR_PROJECT=", self.open("--folder", "web")[1])
         self.refused("folder is not there", "--folder", "nope")
+
+    def test_a_worktree_whose_branch_alone_has_a_profile_is_lent_the_project(self):
+        (self.tmp / "acme/.git/worktrees/wt").mkdir(parents=True)
+        shutil.copytree(self.tmp / ".context/profiles", self.tmp / "wt/.context/profiles")
+        (self.tmp / "wt/.git").write_text(f"gitdir: {self.tmp}/acme/.git/worktrees/wt\n")
+        self.assertIn(f"AIDEX_COORDINATOR_PROJECT={self.tmp}", self.open("--folder", "wt")[1])
+
+    def test_a_worktree_with_no_main_checkout(self):
+        admin, wt = self.tmp / "acme.git/worktrees/wt", self.tmp / "wt"
+        admin.mkdir(parents=True)
+        (admin / "commondir").write_text("../..\n")
+        shutil.copytree(self.tmp / ".context/profiles", wt / ".context/profiles")
+        (wt / ".context/profiles/coordinator").mkdir(exist_ok=True)
+        (wt / ".context/profiles/coordinator/worker-prompt.md").write_text("theirs")
+        (wt / ".git").write_text(f"gitdir: {admin}\n")
+        self.assertIn(f"AIDEX_COORDINATOR_PROJECT={self.tmp}", self.open("--folder", "wt")[1])
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(wt)}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(ow.main(["--template"]), 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("no main checkout", err.getvalue())
+
+    def test_where_the_template_is(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ow.main(["--template"]), 0)
+            own = self.tmp / ".context/profiles/coordinator/worker-prompt.md"
+            own.parent.mkdir(parents=True, exist_ok=True)
+            own.write_text("x")
+            ow.main(["--template"])
+        self.assertEqual(out.getvalue().split(), [str(ow.TEMPLATE), str(own)])
 
     def test_the_project_is_lent_by_its_whole_path(self):
         (self.tmp / "web").mkdir()

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """open_worker.py <name> --prompt-file <file> [--folder <dir>] [--settings <file>] [--work <reference>]... [--dry-run]
+open_worker.py --template    where the template of the first prompt is
 
 Opens a worker from a first prompt written on the steps of skills/open/worker-prompt.md, or of worker-prompt.md in the project's own
 folder of texts. A worker in a folder with no profile gets this project's, by a variable. Refuses, opening nothing: a first line
 that is not the name, a step missing, empty or as in the template, a name in use, {{SIBLINGS}} with no reference to look for.
 {{SIBLINGS}} becomes the output of the profile's related_command, or the sessions that name the same work. The settings file comes from the name, the
 --work references or the folder, by launch_settings. With no window_commands in the profile it prints the command for the owner to type.
+Without --folder it opens in the project's folder: from a git worktree, in its main checkout.
 It says `opened` once the session is up, not when the window is.
 """
 import argparse
@@ -58,10 +60,15 @@ def split_steps(text, most=float("inf")):
     return bodies
 
 
-def template_of(path):
-    """The steps of the project's own template when it has one, else of the plugin's."""
+def template_file(path):
+    """The project's own template when it has one, else the plugin's."""
     own = path.with_suffix("") / "worker-prompt.md"
-    source = own if prof.exists(own) else TEMPLATE
+    return own if prof.exists(own) else TEMPLATE
+
+
+def template_of(path):
+    """The steps of the template."""
+    source = template_file(path)
     try:
         text = source.read_text()
     except (OSError, ValueError) as e:
@@ -170,7 +177,9 @@ def plan(args):
     folder = prof.folder(path, args.folder or ".")
     if not os.path.isdir(folder):
         raise Refused(f"the folder is not there: {folder}")
-    lent = {} if prof.exists(pathlib.Path(folder) / ".context/profiles/coordinator.json") else {prof.PROJECT: os.path.abspath(project)}
+    lent = {} if has_profile(folder) else {prof.PROJECT: os.path.abspath(project)}
+    if not lent and os.environ.get(prof.PROJECT):  # what this session was lent would win over the profile of that folder
+        lent = {prof.PROJECT: ""}
     argv = []
     env = {**p["worker_env"], p["worker_marker"]: p["coordinator"], **({prof.SETTINGS: settings} if settings else {}), **lent}
     for key, value in env.items():
@@ -215,7 +224,25 @@ def up(name):
     return f"the window command ended well, but no session called {name!r} is up after {(LOOKS - 1) * PAUSE} s"
 
 
+def has_profile(folder):
+    """Whether a session in it would find a profile of its own that it can use."""
+    try:
+        prof.main_checkout(pathlib.Path(folder))
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return prof.exists(prof.shared(folder))
+
+
 def main(argv):
+    if argv == ["--template"]:
+        path = prof.path_of({})
+        try:
+            prof.load(path)  # it refuses a worktree whose texts are those of a branch
+        except prof.ProfileError as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 1
+        print(template_file(path))
+        return 0
     ap = argparse.ArgumentParser(prog="open_worker.py")
     ap.add_argument("name")
     ap.add_argument("--prompt-file", required=True)

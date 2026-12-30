@@ -100,8 +100,9 @@ A worker may be opened in a folder that has no profile, such as another reposito
 
 What differs on one computer goes beside it in `coordinator.local.json`, which git should ignore. Each field there replaces the whole field of the
 shared file, a list or an object too; an empty value switches it off, except for `coordinator`, `worker_marker` and `claude_command`, which cannot
-be empty. Write its paths absolute or from `~`: a git worktree uses the file of its main checkout (not a worktree of a submodule or of a
-repository whose `.git` is elsewhere, which use their own). `job.py status` says which fields it replaces.
+be empty. Write its paths absolute or from `~`: a git worktree uses the file of its main checkout (a worktree of a
+bare repository, of a submodule or of one whose `.git` is elsewhere has none that can be told: there the plugin says so and does nothing,
+unless `AIDEX_COORDINATOR_PROJECT` names the project). `job.py status` says which fields it replaces.
 
 | Field | Default | What it is |
 |---|---|---|
@@ -134,7 +135,7 @@ repository whose `.git` is elsewhere, which use their own). `job.py status` says
 | `ticket_command` | `[]` | command that reads tickets for the watcher, called with `<KEY>-<n>... since <UTC time>Z`; prints one line per event, tab separated: kind (`state`, `issue_comment`), key, author, text, ticket, UTC time. It leaves out what the running account or a bot wrote, and always prints the `state` line. Exit 0 when it read everything, else 1. Without it, a session cannot park on a ticket |
 | `parked_folder` | `""` | folder of the records of parked sessions, an absolute path or one that starts with `~`; without it, `tmp/coordinator-parked` in Claude Code's folder, one for the account |
 | `other_parked_folders` | `[]` | folders with the park records of another system, absolute or from `~`: the sweep lists those sessions, and nothing here wakes or changes them |
-| `claude_command` | `["claude"]` | what starts Claude Code when a parked session wakes |
+| `claude_command` | `["claude"]` | what starts Claude Code when a parked session wakes. It runs in the folder of that session: write a file in it by its whole path |
 | `todo_command` | `[]` | command that keeps the owner's to-dos, called with `add <JSON>`, `close <JSON>` or `check`; prints JSON, `{"error": "..."}` when it fails. Without it the pane has no to-do tools |
 
 `open.sh` is called as `open.sh --env K=V... [--settings <file>] <folder> <name> <prompt>`, the others with the name of the session.
@@ -146,7 +147,10 @@ The folder `coordinator/` beside that file holds the project's own texts, all op
 `worker-extra.md`, `session.md`, and `events/<kind>/<EVENT>.md`, added after the plugin's; and `worker-prompt.md`, which takes the place of the
 plugin's template of a first prompt (its steps, numbered from 2, are those that `open` asks for). In all of them but the template, and in the plugin's texts, `{{coordinator}}`, `{{peer}}` and `{{owner}}` are replaced.
 
-A profile can name a command that runs at session start: enable the plugin only in projects you trust, as with project hooks.
+A profile names commands that run with nobody asked, at the start of a session and in the watcher too: enable the plugin only in projects you
+trust, as with project hooks. A session in a git worktree, where someone else's branch may be checked out, uses the profile and the texts of the main
+checkout, never those of the worktree; a change of the profile counts once it is there. So look at a branch you do not trust in a worktree: checked
+out in the main checkout, or in a submodule, its profile is the one in use.
 
 ## Tests
 

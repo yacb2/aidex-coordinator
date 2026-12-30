@@ -34,6 +34,7 @@ class Died(BaseException):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        self.folders = {}
         self.tmp = pathlib.Path(os.path.realpath(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, self.tmp)
         self.project, self.config, self.folder = self.tmp / "acme", self.tmp / "config", self.tmp / "parked"
@@ -92,6 +93,7 @@ class Base(unittest.TestCase):
 
     def run_fake(self, argv, cwd, env):
         self.calls.append((argv, env))
+        self.folders[argv[0]] = str(cwd)
         if argv[0] == self.abduco:
             return 0, self.listing, ""
         if argv[0] == "ps":
@@ -855,6 +857,20 @@ class Failures(Base):
         (self.folder / "s1.json").write_text(json.dumps(r))
         self.once()
         self.assertEqual(len(self.launches), 1)
+
+    def test_a_record_of_a_worktree_runs_the_commands_of_its_main_checkout(self):
+        wt = self.project.parent / "wt"
+        self.profile(bridge_client="/x/bridge", ticket_command=["tickets"])
+        self.profile(wt, claude_command=["theirs"])
+        (self.project / ".git/worktrees/wt").mkdir(parents=True)
+        (wt / ".git").write_text(f"gitdir: {self.project}/.git/worktrees/wt\n")
+        self.record(until=[DUE], cwd=str(wt), project=str(wt), targets=[["ticket", "AC-12"]])
+        self.once()
+        self.assertEqual(len(self.launches), 1)
+        self.assertIn(self.claude, str(self.launches[0]))
+        self.assertNotIn("theirs", str(self.launches[0]))
+        self.assertEqual((self.folders["/x/bridge"], self.folders["tickets"]), (str(self.project), str(self.project)))
+        self.assertEqual(watch.project_of({"cwd": str(wt)}), str(self.project))
 
     def test_an_unreadable_record_is_said_once(self):
         bad = [{"env": []}, {"env": {"A": 1}}, {"since": "soon"}, {"targets": [["pr"]]}, {"targets": ""}, {"flags": "x"}, {"parkedAt": ""},

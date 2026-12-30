@@ -102,7 +102,7 @@ class Local(unittest.TestCase):
         bare.mkdir()
         self.write(own, SHARED)
         given = {"AIDEX_COORDINATOR_PROJECT": str(self.main)}
-        for folder, env, want in [(bare, given, self.main), (own, given, own), (bare, {}, bare), (bare, {"AIDEX_COORDINATOR_PROJECT": ""}, bare)]:
+        for folder, env, want in [(bare, given, self.main), (own, given, self.main), (own, {}, own), (bare, {}, bare), (bare, {"AIDEX_COORDINATOR_PROJECT": ""}, bare)]:
             for by in ("variable", "cwd"):
                 with self.subTest(folder=folder.name, env=env, by=by), mock.patch.dict(os.environ, env):
                     for key in {"CLAUDE_PROJECT_DIR", "AIDEX_COORDINATOR_PROJECT"} - set(env):
@@ -110,6 +110,61 @@ class Local(unittest.TestCase):
                     if by == "variable":
                         os.environ["CLAUDE_PROJECT_DIR"] = str(folder)
                     self.assertEqual(prof.path_of({"cwd": str(folder)}), want / SHARED)
+
+    def test_the_commands_of_a_worktree_are_never_those_of_its_branch(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.write(self.main, "apps/web/README", a="b")
+        wt = self.tmp / "wt"
+        self.git("worktree", "add", "-q", "--detach", str(wt))
+        self.write(wt, SHARED, claude_command=["theirs"], digest=["theirs"])
+        self.write(wt, "apps/web/" + SHARED, claude_command=["theirs"])  # one that only the branch has
+        with mock.patch.dict(os.environ):
+            for key in ("CLAUDE_PROJECT_DIR", "AIDEX_COORDINATOR_PROJECT"):
+                os.environ.pop(key, None)
+            path = prof.path_of({"cwd": str(wt)})
+            self.assertEqual(path, self.main / SHARED)
+            self.assertEqual((prof.load(path)["claude_command"], prof.load(path)["digest"]), (["claude"], []))
+            self.assertFalse(prof.exists(prof.path_of({"cwd": str(wt / "apps/web")})))
+
+    def test_a_worktree_with_no_main_checkout_has_no_profile(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        self.git("clone", "-q", "--bare", ".", str(self.tmp / "acme.git"))
+        self.git("init", "-q", str(self.tmp / "super"))
+        self.git("-C", str(self.tmp / "super"), "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.main), "sub")
+        for repo in ("acme.git", "super/sub"):
+            wt = self.tmp / f"wt-{repo[:5]}"
+            self.git("-C", str(self.tmp / repo), "worktree", "add", "-q", "--detach", str(wt))
+            self.write(wt, SHARED, digest=["theirs"])
+            with mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(wt), "AIDEX_COORDINATOR_PROJECT": ""}):
+                with self.assertRaisesRegex(prof.ProfileError, "no main checkout"):
+                    prof.load(prof.path_of({}))
+                os.environ["AIDEX_COORDINATOR_PROJECT"] = str(self.main)
+                self.assertEqual(prof.load(prof.path_of({}))["digest"], [])
+        self.assertEqual(self.load(self.tmp / "super/sub")["tiler_space"], "home")
+        shutil.rmtree(self.tmp / "acme.git")
+        self.assertRaisesRegex(prof.ProfileError, "no main checkout", self.load, self.tmp / "wt-acme.")
+        named = self.tmp / "super/.git/modules/worktrees/x"  # a submodule may be called that
+        named.mkdir(parents=True)
+        (self.main / ".git").rename(self.tmp / "git-of-main")
+        (self.main / ".git").write_text(f"gitdir: {named}\n")
+        self.assertEqual(self.load()["tiler_space"], "home")
+
+    def test_the_launch_command_names_its_files_whole(self):
+        (self.main / "tools").mkdir()
+        (self.main / "tools/claude.py").write_text("")
+        (self.main / "run.py").write_text("")
+        for command, fits in ((["env", "A=/x", "claude"], 1), (["npx", "@acme/claude"], 1), (["python3", "run.py"], 0), (["python3", "tools"], 0), (["claude"], 1), (["/x/claude"], 1), (["~/claude"], 1), (["env", "--x=a/b", "claude"], 1),
+                              (["python3", "tools/claude.py"], 0), (["./claude"], 0), (["../claude"], 0), ([], 0)):
+            self.write(self.main, SHARED, claude_command=command)
+            with self.subTest(command=command):
+                if fits:
+                    self.load()
+                else:
+                    self.assertRaisesRegex(prof.ProfileError, "claude_command", self.load)
 
     def test_a_submodule_or_an_unknown_git_file_reads_its_own(self):
         self.write(self.main, LOCAL, tiler_space="work")

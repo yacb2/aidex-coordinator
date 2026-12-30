@@ -190,11 +190,16 @@ def messages(folder, r, found):
     found["messages"] = [(f, body(f.read_text(errors="replace"))) for f in files]
 
 
+def project_of(r):
+    """Where the commands of the profile run."""
+    return str(prof.shared(r.get("project") or r["cwd"]).parents[2])
+
+
 def bridge(r, p, found):
     """Counts what the bridge holds for it. A read that fails changes no count: a wake for nothing is better than a lost message."""
     if not p["bridge_client"]:
         return
-    client, project, env = os.path.expanduser(p["bridge_client"]), r.get("project") or r["cwd"], environment(r)
+    client, project, env = os.path.expanduser(p["bridge_client"]), project_of(r), environment(r)
     try:
         address = events.call(run, [client, "address", r["name"]], project, env).strip()
         found["bridge"] = len(json.loads(events.call(run, [client, "read", address], project, env))["messages"])
@@ -214,7 +219,7 @@ def moved(found):
 def gather(folder, r, p):
     """What moved for one record, and what could not be read."""
     found = {"reasons": [], "events": [], "messages": [], "bridge": None, "unread": [], "errors": [], "snapshot": None}
-    project, env = r.get("project") or r["cwd"], environment(r)
+    project, env = project_of(r), environment(r)
     try:
         messages(folder, r, found)
         bridge(r, p, found)
@@ -299,7 +304,7 @@ def starting(sid, procs, claude_command):
 def claude_of(r):
     """The claude_command of the profile of a record, [] when it cannot be read."""
     try:
-        return prof.load(pathlib.Path(r.get("project") or r["cwd"]) / ".context/profiles/coordinator.json")["claude_command"]
+        return prof.load(prof.shared(r.get("project") or r["cwd"]))["claude_command"]
     except prof.ProfileError:
         return []
 
@@ -477,7 +482,7 @@ class Watcher:
             self.drop(path, r, "its transcript is newer than its end")
             return None
         try:
-            return r, prof.load(pathlib.Path(r.get("project") or r["cwd"]) / ".context/profiles/coordinator.json")
+            return r, prof.load(prof.shared(r.get("project") or r["cwd"]))
         except prof.ProfileError as e:
             self.mark(path, r["parkedAt"], f"profile: {e}")
             return None
