@@ -336,11 +336,23 @@ async function checkTodos($: EngineInterface) {
   else if (Array.isArray(out.closed) && out.closed.length > 0) await refreshDay($)
 }
 
+/** What the owner can do with each kind of row that this pane draws. */
+const help = (self: Who) => [
+  'Press a row of the pane with the mouse. Nothing here answers or closes anything' + (self.inbox ? ', but the buttons of a request.' : '.'),
+  '- A row with a session: shows its window. Without one, it opens one; a parked session wakes first, which may take a minute.',
+  '- A link: opens in the browser.',
+  '- A row with neither: only text. Tell the coordinator what you decide, or that it is done.',
+  '- A number: names its row when you write to the coordinator ("3: yes").',
+  ...(self.rows ? ['- CAN BE CLOSED: that session finished. STILL OPEN: it finished too, but something is left. To close one, tell the coordinator.'] : []),
+  ...(self.inbox ? ['- YOUR ANSWER IS NEEDED: read the request and press one of its buttons. One without buttons is answered in its window.'] : []),
+  '/waiting opens or closes the pane; /waiting refresh reads it again now.',
+].join('\n')
+
 async function openPane($: EngineInterface, self: Who) {
   await $.command.register({
     name: 'waiting',
-    description: 'Open or close the pane of what waits on you; "refresh" reads it again now',
-    argumentHint: '[refresh]',
+    description: 'Open or close the pane of what waits on you; "refresh" reads it again now, "help" says what each row does',
+    argumentHint: '[refresh|help]',
   })
   await $.tool.register({
     name: 'set_rows',
@@ -688,7 +700,8 @@ export const register: Register = on => {
       await Promise.all([refreshSessions($), refreshDay($), ...(known.status ? [refreshStatus($)] : [])])
       return { text: 'Refreshed.' }
     }
-    if (arg !== '') return { text: 'Usage: /waiting [refresh]' }
+    if (arg === 'help') return { text: help(known) }
+    if (arg !== '') return { text: 'Usage: /waiting [refresh|help]' }
     if ((await $.ui.panes()).some(pane => pane.id === PANE)) {
       await $.ui.close({ id: PANE })
       forget() // the hook below does not hear a call of this same plugin

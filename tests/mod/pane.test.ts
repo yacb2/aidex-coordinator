@@ -697,6 +697,17 @@ test('a report that arrives before the kind is known is applied once it is', asy
   expect((await screen($)).text).toContain('early')
 })
 
+test('/waiting help says what each kind of row does, and leaves the pane open', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator')
+  await start($, clock)
+  const { text } = await command($, 'help')
+  for (const part of ['A row with a session', 'A link', 'A row with neither', 'A number']) expect(text).toContain(part)
+  // Said only where they are drawn.
+  for (const part of ['CAN BE CLOSED', 'YOUR ANSWER IS NEEDED']) expect(text).not.toContain(part)
+  expect((await command($, '')).text).toBe('Pane closed.')
+  expect(w.opens).toHaveLength(1)
+})
+
 test('/waiting in another session is left to the engine', async ($, on) => {
   const { w, clock } = world(on, 'worker')
   await start($, clock)

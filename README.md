@@ -63,6 +63,7 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   first line; press it to read it in its window.
   With a `status_command`, a block at the foot of the pane shows what that command prints: a title, one row for each label with its items, and how old
   the data is (in the warning colour after 10 minutes). It is read every 2 minutes and on `/waiting refresh`. When it cannot be read, one line says why.
+  `/waiting help` says what a press does on each kind of row.
 - **Worker:** when a turn that the owner started ends with no report to the coordinator, the module sends `[<name>] OWNER-TURN: <start of the
   answer>`. A successor started from a handoff brief sends `RESUMED` at the end of its first turn if it sent none, and a report addressed to a
   coordinator that handed off goes to the current one.
