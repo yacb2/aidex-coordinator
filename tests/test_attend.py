@@ -50,12 +50,12 @@ class Base(unittest.TestCase):
     def command(self, end):
         (self.tmp / "win/attach.sh").write_text(f'echo "$*" >> "{self.tmp}/calls"\necho noise\n{end}\n')
 
-    def call(self, *asks):
+    def call(self, *asks, free=None):
         """(exit code, what it printed, the sessions that the window command got in this call)."""
         (self.tmp / "calls").unlink(missing_ok=True)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            code = attend.main([json.dumps(asks)])
+            code = attend.main([json.dumps(asks), *([] if free is None else [json.dumps([{"id": n, "name": n} for n in free])])])
         calls = self.tmp / "calls"
         return code, json.loads(out.getvalue()) if code == 0 else None, calls.read_text().splitlines() if calls.exists() else []
 
@@ -64,6 +64,99 @@ class Base(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(said["opened"], calls)
         return calls
+
+
+class Taking(Base):
+    def setUp(self):
+        super().setUp()
+        self.clients, self.read, self.status = [70], False, "idle"
+        (self.tmp / "win/detach.sh").write_text(f'echo "detach $*" >> "{self.tmp}/calls"\n[ ! -f "{self.tmp}/refuses" ] || exit 1\n')
+        for p in (mock.patch.object(attend, "is_read", lambda terminal: self.read),
+                  mock.patch.object(attend.window, "look", lambda script, name: {"sessions": [
+                      {"name": name, "window": self.shown, "status": self.status, "clients": self.clients}]})):
+            p.start()
+            self.addCleanup(p.stop)
+        real = attend.subprocess.run
+        # window.py looks at the sessions of this Mac: here only its command counts.
+        def run(argv, **more):
+            if argv[2:3] == [str(attend.HERE / "window.py")]:
+                argv = ["sh", str(self.tmp / f"win/{argv[3]}.sh"), argv[4]]
+            return real(argv, **more)
+        p = mock.patch.object(attend.subprocess, "run", run)
+        p.start()
+        self.addCleanup(p.stop)
+        self.assertEqual(self.call(ask())[2], [NAME])
+
+    def taken(self):
+        return self.call(free=[NAME])[1]["taken"]
+
+    def test_the_one_that_was_opened_here_goes_once(self):
+        self.assertEqual(self.taken(), [NAME])
+        self.assertEqual(self.taken(), [])
+        self.assertEqual(self.call(ask())[2], [])  # the old ask does not bring it back
+        self.assertEqual(self.call(ask(question=200))[2], [NAME])
+        self.assertEqual(self.taken(), [NAME])
+
+    def test_one_that_is_open_again_after_a_look_is_still_the_same(self):
+        self.call(ask(where="window"))
+        self.assertEqual(self.taken(), [NAME])
+
+    def test_another_window_of_that_session_is_not_ours(self):
+        self.clients = [71]
+        self.assertEqual(self.taken(), [])
+        self.clients = [70]
+        self.assertEqual(self.taken(), [])
+
+    def test_one_that_was_there_before_stays(self):
+        self.assertEqual(self.call(ask(name="b", where="window"), free=["b"])[1]["taken"], [])
+        self.assertEqual(self.call(free=["never seen"])[1]["taken"], [])
+
+    def test_one_the_owner_asked_to_see_stays(self):
+        lock = attend.window.lock_of(NAME)
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("")
+        os.utime(lock, (self.now, self.now))
+        self.assertEqual(self.taken(), [])
+        os.utime(lock, (1, 1))
+        self.assertEqual(self.taken(), [])
+
+    def test_a_press_from_before_it_opened_counts_no_more(self):
+        lock = attend.window.lock_of(NAME)
+        lock.write_text("")
+        os.utime(lock, (self.now - 1, self.now - 1))
+        self.assertEqual(self.taken(), [NAME])
+
+    def test_nothing_goes_while_it_may_be_read_or_the_screen_is_locked(self):
+        self.read = True
+        self.assertEqual(self.taken(), [])
+        self.read, self.locked = False, [True]
+        self.assertEqual(self.taken(), [])
+        self.assertEqual(self.taken(), [NAME])
+
+    def test_one_that_is_refused_is_tried_again_later(self):
+        (self.tmp / "refuses").write_text("")
+        self.assertIn("not taken away", self.call(free=[NAME])[1]["failed"][NAME])
+        (self.tmp / "refuses").unlink()
+        self.assertEqual(self.taken(), [])
+        self.now += attend.RETRY_MOST
+        self.assertEqual(self.taken(), [NAME])
+
+    def test_wrong_lists(self):
+        for args in ([], ["[]", "{}"], ["[]", '[{"id": "a"}]'], ["[]", "[]", "[]"]):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(attend.main(args), 2, args)
+
+
+class Reading(unittest.TestCase):
+    def test_who_is_in_front_and_when_a_key_was_last_pressed(self):
+        for front, idle, read in (("Ghostty", 1, True), ("Ghostty", 599, True), ("Ghostty", 601, False), ("Zed", 1, False), (None, 1, True), ("Ghostty", None, True)):
+            def run(argv, **more):
+                out = {"ioreg": f'"HIDIdleTime" = {idle * 10**9}' if idle else "", "lsappinfo": f'"LSDisplayName"="{front}"' if front else ""}[argv[0]]
+                return mock.Mock(stdout=out)
+            with mock.patch.object(attend.subprocess, "run", run):
+                self.assertEqual(attend.is_read("ghostty"), read, (front, idle))
+        with mock.patch.object(attend.subprocess, "run", side_effect=OSError):
+            self.assertTrue(attend.is_read("ghostty"))
 
 
 class Windows(Base):
@@ -147,13 +240,13 @@ class Windows(Base):
 
     def test_nothing_opens_behind_a_locked_screen_and_it_does_after(self):
         self.locked = [True]
-        self.assertEqual(self.call(ask()), (0, {"opened": [], "failed": {}, "locked": True}, []))
+        self.assertEqual(self.call(ask()), (0, {"taken": [], "opened": [], "failed": {}, "locked": True}, []))
         self.assertEqual(self.opened(ask()), [NAME])
 
     def test_a_screen_locked_between_two_windows_stops_the_second(self):
         a, b = ask(1, name="AC-1"), ask(2, name="AC-2")
         self.locked = [False, True]
-        self.assertEqual(self.call(a, b), (0, {"opened": ["AC-1"], "failed": {}, "locked": True}, ["AC-1"]))
+        self.assertEqual(self.call(a, b), (0, {"taken": [], "opened": ["AC-1"], "failed": {}, "locked": True}, ["AC-1"]))
         self.assertEqual(self.opened(a, b), ["AC-2"])
 
     def test_one_seen_with_a_window_before_the_lock_does_not_open_after_it(self):
@@ -163,7 +256,7 @@ class Windows(Base):
 
     def test_a_failure_never_counts_as_its_window_and_is_tried_ever_later(self):
         self.command("echo the windows do not answer >&2; exit 1")
-        self.assertEqual(self.call(ask()), (0, {"opened": [], "failed": {NAME: "the windows do not answer"}, "locked": False}, [NAME]))
+        self.assertEqual(self.call(ask()), (0, {"taken": [], "opened": [], "failed": {NAME: "the windows do not answer"}, "locked": False}, [NAME]))
         waited, tried = 0, []
         for _ in range(240):  # two hours, a pass each 30 s
             self.now += 30
@@ -221,7 +314,7 @@ class Windows(Base):
         self.call(ask())
         self.now += 60
         self.locked = [True]
-        self.assertEqual(self.call(ask())[1:], ({"opened": [], "failed": {}, "locked": True}, []))
+        self.assertEqual(self.call(ask())[1:], ({"taken": [], "opened": [], "failed": {}, "locked": True}, []))
         self.command("exit 0")
         self.assertEqual(self.opened(ask()), [NAME])
 
@@ -269,7 +362,7 @@ class Windows(Base):
 
 class Calls(Base):
     def test_wrong_calls(self):
-        for args in ([], ["{"], ["{}"], ["[1]"], ["[]", "[]"], *[[json.dumps([{**ask(), k: v}])] for k, v in
+        for args in ([], ["{"], ["{}"], ["[1]"], ["[]", "[]", "[]"], *[[json.dumps([{**ask(), k: v}])] for k, v in
                      (("id", ""), ("name", 3), ("question", None), ("dialog", True), ("where", ""), ("where", None))]):
             with self.subTest(args), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(attend.main(args), 2)

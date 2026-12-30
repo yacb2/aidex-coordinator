@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""attend.py '<JSON list>': gives a window to each live session that asks for the owner and has none. The pane of the coordinator calls it
+"""attend.py '<JSON list>' ['<JSON list>']: gives a window to each live session that asks for the owner and has none. The pane of the coordinator calls it
 after each look at the sessions, with what is open: [{"id", "name", "question", "dialog", "where"}]: ms of its newest question and of the
 dialog that is up, 0 for none, and where it shows: "window", "none" or "parked".
 
 One window for each ask: it keeps, by session, the newest question and dialog that had one, so a window that the owner closed comes back
 only when that session asks again. A park that took a window away makes it forget what the session had: the owner did not close that one.
 Behind a locked screen nothing is opened and nothing is kept, so it opens after the unlock. An ask whose window did not come is not served:
-it is tried again, each time later, and one whose window command ended well only after a good while, or two could open. Prints JSON: opened,
-failed, locked.
+it is tried again, each time later, and one whose window command ended well only after a good while, or two could open.
+
+The second list has the sessions that reported and hold nothing of the owner's: [{"id", "name"}]. One of them loses its window, and goes on
+without it, only when that window is the very one that was opened here. One that the owner asked to see since is the owner's. So is what is
+on the screen: nothing goes while its terminal is in front and the owner is at the keyboard or the mouse.
+Prints JSON: opened, taken, failed, locked.
 Exit: 0 done, 1 cannot, 2 wrong call.
 """
 import fcntl
@@ -15,6 +19,7 @@ import hashlib
 import json
 import pathlib
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -29,6 +34,7 @@ import window  # noqa: E402
 
 RETRY, RETRY_MOST = 60, 600  # seconds until an ask whose window did not come is tried again, doubling up to the second
 SLOW = 30  # seconds: a window command that fails after that long found a terminal that does not answer, and may have left it a request
+AWAY = 600  # seconds with no key and no move of the mouse after which nobody reads what is on the screen
 KINDS = ("question", "dialog")
 LIMIT = 180  # seconds for one window: above the 120 that a request to a terminal that hangs may wait, or a second one would be queued
 
@@ -45,6 +51,26 @@ def is_locked():
         return False
 
 
+def is_read(terminal):
+    """Whether the owner may be reading a window of that terminal now. When nobody can tell, yes."""
+    def said(*argv):
+        return subprocess.run(argv, capture_output=True, text=True, timeout=10, check=True).stdout
+
+    try:
+        front = re.search(r'"LSDisplayName"="(.*)"', said("lsappinfo", "info", "-only", "name", said("lsappinfo", "front").strip()))[1]
+        idle = int(re.search(r'"HIDIdleTime" = (\d+)', said("ioreg", "-c", "IOHIDSystem", "-r", "-k", "HIDIdleTime", "-d", "1"))[1]) / 1e9
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError):
+        return True
+    return front.lower() == terminal and idle < AWAY
+
+
+def free_of(text):
+    given = json.loads(text)
+    if not (isinstance(given, list) and all(isinstance(a, dict) and all(isinstance(a.get(k), str) and a[k] for k in ("id", "name")) for a in given)):
+        raise ValueError("not a list of sessions")
+    return given
+
+
 def asks_of(text):
     given = json.loads(text)
     if not (isinstance(given, list) and all(
@@ -55,7 +81,8 @@ def asks_of(text):
 
 
 def attach(name):
-    """('' or why the window did not come, what to do then: "soon" for another try, "late", or "stop": late, and the ones after it too)."""
+    """('' or why the window did not come, what to do then: "soon" for another try, "late", or "stop": late, and the ones after it too; with a
+    window, the processes that show it)."""
     began = clock()
     try:
         r = subprocess.run([sys.executable, "-I", str(HERE / "window.py"), "attach", name], capture_output=True, text=True, timeout=LIMIT)
@@ -70,19 +97,21 @@ def attach(name):
         return "nobody could tell whether its window came", "late"
     if any(s["name"] == name and s["window"] == "none" for s in seen["sessions"]):
         return "the window command ended well, but no window shows the session", "late"
-    return "", ""
+    return "", next((s.get("clients") for s in seen["sessions"] if s["name"] == name), None)
 
 
 def main(args):
     try:
-        asks = asks_of(*args)
-    except (TypeError, ValueError) as e:
+        asks, free = asks_of(args[0]), free_of(args[1]) if len(args) > 1 else []
+        if len(args) > 2:
+            raise ValueError("too many arguments")
+    except (IndexError, TypeError, ValueError) as e:
         print(f"attend: {e}", file=sys.stderr)
         return 2
     try:
         path = prof.path_of({})
         if not prof.load(path)["window_commands"]:
-            print(json.dumps({"opened": [], "failed": {}, "locked": False}))
+            print(json.dumps({"opened": [], "taken": [], "failed": {}, "locked": False}))
             return 0
         key = hashlib.sha1(str(path).encode()).hexdigest()[:12]
         kept = prof.config() / f"tmp/coordinator-attended-{key}.json"
@@ -91,9 +120,9 @@ def main(args):
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:  # another coordinator, in the middle of a handoff
-                print(json.dumps({"opened": [], "failed": {}, "locked": False}))
+                print(json.dumps({"opened": [], "taken": [], "failed": {}, "locked": False}))
                 return 0
-            out = serve(asks, kept)
+            out = serve(asks, free, kept)
     except (prof.ProfileError, OSError) as e:
         print(f"attend: {e}", file=sys.stderr)
         return 1
@@ -101,9 +130,9 @@ def main(args):
     return 0
 
 
-def serve(asks, kept):
+def serve(asks, free, kept):
     state = {k: v for k, v in (sweep.record(kept) or {}).items() if isinstance(v, dict)}
-    out, said = {"opened": [], "failed": {}, "locked": False}, json.dumps(state)
+    out, said = {"opened": [], "taken": [], "failed": {}, "locked": False}, json.dumps(state)
 
     def save():
         nonlocal said
@@ -115,7 +144,7 @@ def serve(asks, kept):
 
     def had(ask, where):
         seen = state.get(ask["id"], {})
-        state[ask["id"]] = {**{k: max(ask[k], seen.get(k, 0)) for k in KINDS}, "where": where}
+        state[ask["id"]] = {**{k: max(ask[k], seen.get(k, 0)) for k in KINDS}, "where": where, **({"ours": seen["ours"]} if "ours" in seen else {})}
 
     for ask in asks:
         if ask["where"] == "window":
@@ -154,9 +183,38 @@ def serve(asks, kept):
         else:
             out["opened"].append(ask["name"])
             had(ask, "window")
+            state[ask["id"]].pop("ours", None)
+            if then:
+                state[ask["id"]]["ours"] = {"at": clock(), "clients": then}
         save()
         if why and then == "stop":
-            break
+            return out
+
+    for s in free:
+        seen = state.get(s["id"], {})
+        ours = seen.get("ours")
+        if not ours or ours.get("retry", 0) > clock():
+            continue
+        found = (window.look("sweep.py", s["name"]) or {}).get("sessions")
+        if found is None:
+            continue
+        if window.asked_for(s["name"]) >= ours["at"] or len(found) != 1 or found[0].get("clients") != ours["clients"]:
+            del seen["ours"]  # the owner wants it, or closed it and this is another one
+        elif not is_locked() and not is_read(found[0]["window"]):
+            ours["retry"] = clock() + RETRY_MOST
+            save()
+            try:
+                r = subprocess.run([sys.executable, "-I", str(HERE / "window.py"), "detach", s["name"]], capture_output=True, text=True, timeout=LIMIT)
+                why = "" if r.returncode == 0 else (r.stdout + r.stderr).strip().split("\n")[-1][:200] or f"exit {r.returncode}"
+            except (OSError, subprocess.SubprocessError) as e:
+                why = str(e)[:200]
+            if why:
+                out["failed"][s["name"]] = f"its window was not taken away: {why}"
+            else:
+                out["taken"].append(s["name"])
+                del seen["ours"]
+                seen["where"] = "none"
+        save()
     return out
 
 

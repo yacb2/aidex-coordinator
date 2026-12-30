@@ -637,18 +637,35 @@ export function tags(board: Board, now: number): Record<string, string> {
   return Object.fromEntries(Object.entries(view(board, now).groups).map(([name, group]) => [name, TAGS[group]]))
 }
 
+const FREE_MS = 10 * 60_000
+const REPORTED = ['POSTED', 'DONE', 'UPDATE', 'HANDOFF']
+
+/** The sessions that reported after the owner's last word there, hold nothing of the owner's and have been quiet for a while. */
+export function freeOf(board: Board, now: number): { id: string; name: string }[] {
+  const { groups } = view(board, now)
+  return board.sessions.flatMap(s => {
+    const isFree = s.id !== null && s.status === 'idle' && !board.detached.includes(s.name) && board.sessions.filter(o => o.name === s.name).length === 1
+      && groups[s.name] !== 'needs' && !s.asks.some(a => a.group === 'owner' || a.group === 'maybe')
+      && s.report?.at != null && REPORTED.includes(s.report.event) && s.report.at > (s.ownerAt ?? 0)
+      && s.updatedAt !== null && now - s.updatedAt > FREE_MS
+    return isFree ? [{ id: s.id!, name: s.name }] : []
+  })
+}
+
 export function age(at: number | null, now: number): string {
   if (at === null) return ''
   const min = Math.max(0, minutes(now - at))
   return min < 60 ? `${min} min ago` : min < 48 * 60 ? `${Math.floor(min / 60)} h ago` : `${Math.floor(min / 1440)} d ago`
 }
 
-/** What each session itself asks of the owner, for scripts/attend.py. A guess ("maybe") and a line of the coordinator open no window, and
- *  a name that two sessions have says no one window. A parked one is told too: its window went with the park, not by the owner. */
+/** What each session itself asks of the owner, for scripts/attend.py. A last text that ends in a question, with no report, asks
+ *  too. A report that the owner may have answered and a line of the coordinator open no window, and a name that two sessions have says no one window. A parked one is told too: its window went with the park, not by the owner. */
 export function asksOf(board: Board): Ask[] {
   return board.sessions.flatMap(s => {
     if (s.id === null || board.sessions.filter(o => o.name === s.name).length > 1) return []
     const times = Object.values(board.held).filter(h => h.name === s.name && classOf(h.kind) === 'question').map(h => h.at)
+    const last = s.asks.find(a => a.group === 'maybe' && a.at !== null && a.at === s.textAt)?.at ?? 0
+    if (last > 0 && last > (board.marks[s.name]?.maybe ?? -1) && last > (s.ownerAt ?? -1) && !isParked(s)) times.push(last)
     const dialog = s.status === 'waiting' ? (s.updatedAt ?? 0) : 0
     if (times.length === 0 && dialog === 0) return []
     const where = isParked(s) ? 'parked' : board.detached.includes(s.name) ? 'none' : 'window'

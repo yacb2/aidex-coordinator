@@ -191,17 +191,18 @@ def terminal_above(pid, procs):
 
 
 def window_of(pid, procs):
-    """The terminal that shows the session; 'none' when its abduco session has no client; 'other' for anything else."""
+    """(the terminal that shows the session, the pids of the abduco clients that do); 'none' when its abduco session has no client; 'other'
+    for anything else."""
     slot, p, seen = None, pid, set()
     while p in procs and p not in seen and not slot:
         seen.add(p)
         m = ABDUCO.match(procs[p][3])
         slot, p = m and m[1], procs[p][0]
     if not slot:
-        return terminal_above(pid, procs)
+        return terminal_above(pid, procs), []
     clients = [p for p, (parent, _, _, command) in procs.items() if parent > 1 and (m := ABDUCO.match(command)) and m[1] == slot]
     shown = [terminal_above(c, procs) for c in clients]
-    return next((t for t in shown if t != "other"), "other" if clients else "none")
+    return next((t for t in shown if t != "other"), "other" if clients else "none"), sorted(clients)
 
 
 def waits_on(r):
@@ -232,8 +233,9 @@ def collect(cfg, names, procs):
         # A pid is used again after a while: the start time says that it is still the same process.
         if s and s.get("pid") in procs and procs[s["pid"]][1] == " ".join(str(s.get("procStart")).split()):
             live.add(s.get("sessionId"))
+            shown, clients = window_of(s["pid"], procs)
             add(s, status=s.get("status") or "?", waitingFor=s.get("waitingFor"), updatedAt=s.get("updatedAt"),
-                window=window_of(s["pid"], procs))
+                window=shown, clients=clients)
     # In this order: a newer park hides the claim of an older one, and a record of ours hides one of another system.
     for where, pattern, status in ((cfg["parked"], "*.json", "parked"), (cfg["parked"], "*.waking", "waking"), *((o, "*.json", "parked") for o in cfg["others"])):
         for f in sorted(where.glob(pattern)):

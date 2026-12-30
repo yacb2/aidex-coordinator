@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, keptOf, restore, tags, view } from './pane/board'
+import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Going, Kind, Progress, Section } from './pane/board'
 import { clean, linkLabel, webHref, wrapItems } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
@@ -182,16 +182,17 @@ async function readSessions($: EngineInterface) {
   void apart($, tick('attend', () => attend($)))
 }
 
-/** A session that asks for the owner and has no window gets one. */
+/** A session that asks for the owner and has no window gets one, and gives it back when nothing of the owner's is left there. */
 async function attend($: EngineInterface) {
   const b = await read($, board)
   if (b.sweepError !== null) return
   const asks = asksOf(b)
-  if (asks.length === 0) return
-  const out = await run($, [...script($, 'attend.py'), JSON.stringify(asks)], ATTEND_TIMEOUT_MS)
+  const free = freeOf(b, await $.clock.now())
+  if (asks.length === 0 && free.length === 0) return
+  const out = await run($, [...script($, 'attend.py'), JSON.stringify(asks), JSON.stringify(free)], ATTEND_TIMEOUT_MS)
   if (out.exitCode !== 0) throw new Error(`windows not looked at: ${lastLine(out.stderr) ?? `exit ${out.exitCode}`}`)
   const failed: Record<string, string> = JSON.parse(out.stdout).failed ?? {}
-  for (const [name, reason] of Object.entries(failed)) $.ui.log(`aidex-coordinator: no window for ${clean(name)}: ${clean(reason)}`)
+  for (const [name, reason] of Object.entries(failed)) $.ui.log(`aidex-coordinator: window of ${clean(name)}: ${clean(reason)}`)
 }
 
 const NOBODY_GOT = `[aidex-coordinator] This reaches nobody by itself. See that each one gets to who must act, and tell the owner only what is the owner's.

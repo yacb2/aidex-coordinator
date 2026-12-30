@@ -99,11 +99,24 @@ def windows(space):
     return {f[2] for f in rows if len(f) > 5 and f[5] == space}
 
 
+def lock_of(name):
+    return prof.config() / f"tmp/coordinator-show-{hashlib.sha1(name.encode()).hexdigest()[:12]}.lock"
+
+
+def asked_for(name):
+    """When the owner last asked to see that session, or 0."""
+    try:
+        return lock_of(name).stat().st_mtime
+    except OSError:
+        return 0
+
+
 def show(name, folder):
     """The exit code. A second press while the first is at work does nothing: both would open a window."""
-    lock = prof.config() / f"tmp/coordinator-show-{hashlib.sha1(name.encode()).hexdigest()[:12]}.lock"
+    lock = lock_of(name)
     lock.parent.mkdir(parents=True, exist_ok=True)
     with open(lock, "a") as f:
+        os.utime(lock)
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

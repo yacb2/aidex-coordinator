@@ -1,7 +1,7 @@
 // Which sessions get a window: scripts/attend.py is told what asks for the owner, and decides whether it asked before.
 import { expect, test } from 'claude-code/testing'
 
-import { EMPTY, applyReport, applyRows, applySweep, asksOf } from '../../hooks/pane/board'
+import { EMPTY, applyReport, applyRows, applySweep, asksOf, freeOf } from '../../hooks/pane/board'
 import type { Board, Listed } from '../../types'
 import { EVENTS, NOW, session, start, swept, world } from './world'
 
@@ -70,5 +70,33 @@ test('a window that did not come is said', async ($, on) => {
     sweep: swept(session('AC-12', asked('NEEDS-OWNER'))), attendFails: { 'AC-12': 'no such session' },
   })
   await start($, clock)
-  expect(w.logs.join()).toContain('no window for AC-12: no such session')
+  expect(w.logs.join()).toContain('window of AC-12: no such session')
+})
+
+test('a last text that ends in a question asks too, until he writes there or a later line settles it', () => {
+  const maybe = { asks: [{ group: 'maybe', text: 'shall I?', at: 5 }], textAt: 5 }
+  const one = (from: Board) => asksOf(from).map(a => a.question)
+  expect(one(board([listed('a', maybe)]))).toEqual([5])
+  expect(one(board([listed('a', { ...maybe, ownerAt: 6 })]))).toEqual([])
+  expect(one(board([listed('a', { ...maybe, textAt: 7 })]))).toEqual([]) // a report that he may have answered
+  expect(one(board([listed('a', { ...maybe, status: 'parked' })]))).toEqual([])
+  expect(one(line(board([listed('a', maybe)]), 'WAITING_ON_OTHERS'))).toEqual([])
+})
+
+test('whose window may go: it reported after his last word, holds nothing of his, and is quiet', () => {
+  const quiet = { updatedAt: NOW - 601_000, report: { event: 'POSTED', body: '', at: 9 } }
+  const free = (more: object, group?: string) => {
+    const b = board([listed('a', { ...quiet, ...more })], [])
+    return freeOf(group === undefined ? b : line(b, group), NOW).map(s => s.name)
+  }
+  expect(free({})).toEqual(['a'])
+  expect(free({ ownerAt: 8 })).toEqual(['a'])
+  expect(free({}, 'WAITING_ON_OTHERS')).toEqual(['a'])
+  for (const more of [
+    { ownerAt: 9 }, { status: 'busy' }, { status: 'shell' }, { status: 'waiting' }, { status: 'parked' }, { updatedAt: NOW - 599_000 }, { report: null },
+    { report: { event: 'PAGE-READY', body: '', at: 9 } }, { report: { event: 'BLOCKED', body: '', at: 9 } }, asked('NEEDS-OWNER', 10),
+    { asks: [{ group: 'maybe', text: 'ok?', at: 10 }], textAt: 10 },
+  ]) expect(free(more)).toEqual([])
+  expect(free({}, 'NEEDS_YOU')).toEqual([])
+  expect(freeOf(board([listed('a', quiet)]), NOW)).toEqual([])
 })
