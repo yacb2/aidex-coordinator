@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """notice.py '{"<session>": "<status>"}': what reaches nobody unless the coordinator acts: bridge messages that a session left unread, and
-parked sessions that do not wake. The names are those the pane knows; the ones of the last days are kept here, for a coordinator that starts
+parked sessions that do not wake, or that no watcher looks at. The names are those the pane knows; the ones of the last days are kept here, for a coordinator that starts
 with an empty pane.
 notice.py --told '["<key>"]': these were said to the coordinator, so they are not new again.
 
@@ -24,27 +24,32 @@ import coordinator_profile as prof  # noqa: E402
 import events  # noqa: E402
 import park  # noqa: E402
 import sweep  # noqa: E402
+import watch  # noqa: E402
 
 WAIT, WAIT_BUSY = 3 * 60, 15 * 60  # seconds that a message has to arrive by itself; a session at work reads it at its next step or later
+AWAKE, LOOKS = 5 * 60, 4 * 60  # seconds that a late watcher has to end a pass, for the computer may have slept; and between two looks of a computer that did not
 WAKES = 3  # failed wakes of a session after which somebody has to look
 DAYS, NAMES, TOLD = 14, 80, 1000  # how long a name that was seen is asked for, how many of them, and how many keys are kept
 LEFT_OUT = "left out"  # the status of a session that the profile leaves out of the pane
+SHOWN = 5  # names in one item
 LIMIT, NOT_KNOWN = 60, 2  # seconds for the call of the bridge; its exit code for a verb that it does not have
 
 
 @contextlib.contextmanager
 def kept_file(path):
-    """(the keys that were told, {name: when it was last seen}), to change in place. Alone: two coordinators run during a handoff."""
+    """(the keys that were told, {name: when it was last seen}, {what is wrong: when it was first and last seen}), to change in place.
+    Alone: two coordinators run during a handoff."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".lock"), "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = sweep.record(path) or {}
         told = old["told"] if isinstance(old.get("told"), list) else []
         names = old["names"] if isinstance(old.get("names"), dict) else {}
-        before = json.dumps([told, names])
-        yield told, names
-        if json.dumps([told, names]) != before:
-            park.write(path, json.dumps({"told": told, "names": names}))
+        seen = old["seen"] if isinstance(old.get("seen"), dict) else {}
+        before = json.dumps([told, names, seen])
+        yield told, names, seen
+        if json.dumps([told, names, seen]) != before:
+            park.write(path, json.dumps({"told": told, "names": names, "seen": seen}))
 
 
 def quoted(name):
@@ -77,15 +82,55 @@ def unread(client, project, sessions, now):
     return items, None
 
 
-def asleep(folder):
-    items = []
+def asleep(folder, seen, now):
+    """Parked sessions that did not wake or may not. Those that one cause keeps from waking are one item, for as long as there is one."""
+    items, held = [], {}
     for f in sorted(folder.glob("*.json")):
-        r = sweep.record(f) or {}
-        if isinstance(r.get("wakes"), int) and r["wakes"] >= WAKES and isinstance(r.get("name"), str):
-            items.append({"key": f"wake {f.stem} {r.get('parkedAt')}",
-                          "text": f"{events.clean(r['name'])} did not wake in {r['wakes']} tries: {events.clean(r.get('error') or 'no reason kept')}",
-                          "say": f"{quoted(r['name'])} did not wake in {r['wakes']} tries; watch.log and the sweep say why"})
+        r = sweep.record(f)
+        if r is None:
+            with contextlib.suppress(OSError):  # it was claimed, or woke, since the list was made
+                items.append({"key": f"unreadable {f.stem} {f.stat().st_mtime_ns}", "text": f"the park record {events.clean(f.name)} cannot be read, so that session does not wake",
+                              "say": f"the park record {quoted(f.name)} cannot be read, so that session does not wake"})
+            continue
+        name, error = r["name"] if isinstance(r.get("name"), str) else f.name, events.clean(r.get("error") or "no reason kept")
+        tries, stuck = r["wakes"] if isinstance(r.get("wakes"), int) else 0, r.get("stuck")
+        if tries >= WAKES:
+            items.append({"key": f"wake {f.stem} {r.get('parkedAt')}", "text": f"{events.clean(name)} did not wake in {tries} tries: {error}",
+                          "say": f"{quoted(name)} did not wake in {tries} tries; watch.log and the sweep say why"})
+        elif isinstance(stuck, dict) and isinstance(stuck.get("passes"), int) and stuck["passes"] >= watch.STREAK:
+            held.setdefault(f"stuck {stuck.get('cause')}", []).append((name, error))
+    for key in [k for k in seen if k.startswith("stuck ") and k not in held]:
+        del seen[key]
+    for cause, of in held.items():
+        since = seen.setdefault(cause, now)
+        names, more = [n for n, _ in of[:SHOWN]], f" and {len(of) - SHOWN} more" if len(of) > SHOWN else ""
+        items.append({"key": f"{cause} {since}",
+                      "text": f"{', '.join(map(events.clean, names))}{more} may not wake: {of[0][1]}",
+                      "say": f"{', '.join(map(quoted, names))}{more} may not wake; watch.log and the sweep say why"})
     return items
+
+
+def unwatched(folder, seen, now):
+    """That the watcher of the parked sessions ends no pass, while there are any."""
+    try:
+        passed = int((folder / "watch.alive").stat().st_mtime)
+    except OSError:
+        passed = 0
+    parked, key = len(list(folder.glob("*.json"))), f"watcher {passed}"
+    old = seen.get(key)
+    for k in [k for k in seen if k.startswith("watcher ")]:
+        del seen[k]
+    if not parked or now - passed <= park.UNWATCHED:
+        return []
+    first, last = old if isinstance(old, list) and len(old) == 2 and all(isinstance(n, (int, float)) for n in old) else (now, now)
+    if not 0 <= now - last <= LOOKS:
+        first = now
+    seen[key] = [first, now]
+    if now - first < AWAKE:
+        return []
+    what = f"ended no pass for {sweep.ago(passed * 1000, now).removesuffix(' ago')}" if passed else "never ended a pass"
+    text = f"the watcher {what}, so no parked session wakes ({parked} parked)"
+    return [{"key": key, "text": text, "say": text}]
 
 
 def main(args):
@@ -102,7 +147,7 @@ def main(args):
         p = prof.load(path)
         kept = prof.config() / f"tmp/coordinator-told-{hashlib.sha1(str(path).encode()).hexdigest()[:12]}.json"
         now = time.time()
-        with kept_file(kept) as (told, names):
+        with kept_file(kept) as (told, names, seen):
             if is_told:  # never forgotten for being away for a while: a key is of one message, or of one park
                 told[:] = [*told, *(k for k in given if k not in told)][-TOLD:]
                 return 0
@@ -116,7 +161,9 @@ def main(args):
             left = sorted((x for x in names.items() if isinstance(x[1], (int, float)) and now - x[1] < DAYS * 86400), key=lambda x: x[1])[-NAMES:]
             names.clear()
             names.update(left)
-        items, error = asleep(prof.records(path, p)), None
+            folder = prof.records(path, p)
+            items = [*unwatched(folder, seen, now), *asleep(folder, seen, now)]
+        error = None
         if p["bridge_client"]:
             more, error = unread(prof.folder(path, p["bridge_client"]), path.parents[2], {n: given.get(n, "not listed") for n in names}, now)
             items += more

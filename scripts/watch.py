@@ -9,12 +9,14 @@ A session wakes on a message (left here or on the bridge), a date past, a file t
 (events.py), in an abduco slot with the folder, environment and flags it had. Its record is claimed (<session id>.waking) until it
 answers; one that ends before that is parked again, with the error, and tried at growing intervals. Without --folder, the one of
 the profile of CLAUDE_PROJECT_DIR. It writes watch.log and touches watch.alive there, and refuses a folder where another watcher works.
+`run` starts again by itself, under the same pid, when the files it runs from change.
 Exit: 0 done, 1 cannot (or another pass is at work), 2 wrong call.
 """
 import concurrent.futures
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -45,6 +47,9 @@ USUAL = ("/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "/usr/bin", "/bi
 STREAK, STALL, READERS = 5, 120, 6  # failed passes that make an error; seconds a wake has to start a turn; records read at once
 RETRY, RETRY_MOST = 60, 3600  # seconds until a failed wake is tried again, doubling up to the second
 
+# The files of the plugin that this process runs from: an update changes them, not the process.
+LOADED = sorted({str(HERE / "watch.py"), *(f for m in list(sys.modules.values()) if (f := getattr(m, "__file__", None) or "").startswith(f"{HERE.parent}/"))})
+
 clock, SLEEP, run = time.time, time.sleep, events.command
 
 
@@ -62,6 +67,25 @@ def foreign(folder):
     if (folder / "watch.flock").exists() or not any((folder / name).exists() for name in ("watch.log", ".watch.lock")):
         return ""
     return f"another watcher works in {folder} (its watch.log or .watch.lock): give this one its own, parked_folder in the profile"
+
+
+def code(files):
+    """What tells one version of the files from another. One that is gone counts too: an update may rename it."""
+    whole = hashlib.sha256()
+    for f in files:
+        try:
+            whole.update(hashlib.sha256(pathlib.Path(f).read_bytes()).digest())
+        except OSError:
+            whole.update(b"gone")
+    return whole.hexdigest()
+
+
+def held_down(r, cause):
+    """`stuck` of a record after one more pass in which something kept it from waking. The cause has no part that changes, so that the
+    same one in many records, or for many passes, is one trouble."""
+    old = r.get("stuck")
+    passes = old["passes"] if isinstance(old, dict) and isinstance(old.get("passes"), int) else 0
+    return {"cause": cause, "passes": min(passes + 1, STREAK)}
 
 
 def find_abduco():
@@ -221,8 +245,11 @@ def gather(folder, r, p, hub):
     found = {"reasons": [], "events": [], "messages": [], "bridge": None, "unread": [], "errors": [], "snapshot": None}
     project, env = project_of(r), environment(r)
     try:
-        messages(folder, r, found)
         bridge(r, p, found)
+        try:
+            messages(folder, r, found)
+        except OSError as e:
+            found["unread"].append(f"messages: {events.clean(e)}")
         for u in r["until"]:
             try:
                 if not park.UNTIL.fullmatch(u):
@@ -352,6 +379,7 @@ class Watcher:
 
     def __init__(self, folder):
         self.folder, self.said = pathlib.Path(folder), set()
+        self.code = self.seen = None
         self.hub = events.Hub(lambda *a: run(*a), lambda: clock())
 
     def log(self, line):
@@ -378,26 +406,59 @@ class Watcher:
                 return
             yield True
 
-    def mark(self, path, parked_at, reason=None, wake=False):
-        """Clears the trouble of a record, or counts a failed pass. A failed wake is the error at once, and waits longer each time."""
+    def renew(self, args):
+        """Starts this process again once its files changed, are the same for two passes (an update writes one after the other) and start. The
+        pid stays, and with it what macOS allows this process."""
+        now, before = code(LOADED), self.seen
+        self.seen = now
+        if now == self.code or now != before:
+            return
+        script = str(HERE / "watch.py")
+        done, _, error = run([sys.executable, "-I", script], None, None)
+        if done != 2 or not re.search(r"^watch\.py ", error, re.M):  # with no words it answers how to call it; python too ends with 2, without the file
+            self.log_once(f"its code changed and the new one does not start, so the old one goes on: {error[-300:].strip() or f'exit {done}'}")
+            return
+        self.log("its code changed: it starts again")
+        os.execv(sys.executable, [sys.executable, "-I", script, "--folder", str(self.folder), *args])
+
+    def mark(self, path, parked_at, reason=None, wake=False, stuck=None):
+        """Clears the trouble of a record, or counts a failed pass. A failed wake is the error at once, and waits longer each time. `stuck`:
+        the cause, when it may keep the session from waking, whatever comes; a target that cannot be read does not, for a message still wakes it."""
         r = sweep.record(path)
         if r is None or r.get("parkedAt") != parked_at:
             return
         old = dict(r)
         if reason is None:
-            for key in ("failures", "failed", "error", "wakes", "retryAt"):
+            for key in ("failures", "failed", "error", "wakes", "retryAt", "stuck"):
                 r.pop(key, None)
         else:
-            r["failures"], r["failed"] = r.get("failures", 0) + 1, reason
+            before = r.get("failures")
+            r["failures"], r["failed"] = (before if isinstance(before, int) else 0) + 1, reason
             if wake:
                 r["wakes"] = r.get("wakes", 0) + 1
                 r["retryAt"] = clock() + min(RETRY * 2 ** min(r["wakes"] - 1, 10), RETRY_MOST)
             if wake or r["failures"] >= STREAK:
                 r["error"] = reason
+            if stuck:
+                r["stuck"] = held_down(r, stuck)
+            else:
+                r.pop("stuck", None)
             if (old.get("failed"), old.get("error")) != (r["failed"], r.get("error")):
                 self.log(f"{r.get('name')}: {reason}")
         if r != old:
             park.write(path, json.dumps(r, indent=1))
+
+    def free(self, path, parked_at):
+        """Nothing keeps it from waking now, whatever else is still in trouble."""
+        r = sweep.record(path)
+        if r and r.get("parkedAt") == parked_at and r.pop("stuck", None) is not None:
+            park.write(path, json.dumps(r, indent=1))
+
+    def unserved(self, path, error):
+        """What cannot be read as a park record, or breaks the pass, says so in itself."""
+        raw = sweep.record(path)
+        if raw is not None and (new := {**raw, "error": error, "stuck": held_down(raw, f"record {path.stem}")}) != raw:
+            park.write(path, json.dumps(new, indent=1))
 
     def left(self, sid):
         return len(list((self.folder / f"{sid}.messages").glob("*.txt")))
@@ -462,18 +523,18 @@ class Watcher:
             r = load(path)
         except ValueError as e:
             self.log_once(f"unreadable record {path.name}: {e}")
-            raw, error = sweep.record(path), f"cannot be served: {e}"
-            if raw is not None and raw.get("error") != error:
-                park.write(path, json.dumps({**raw, "error": error}, indent=1))
+            self.unserved(path, f"cannot be served: {e}")
             return None
         s, unsure = live(r, procs)
         if s:
             started = s.get("startedAt")
             if isinstance(started, (int, float)) and started > sweep.as_ms(r["parkedAt"]):
                 self.drop(path, r, "it started after the park")
+            else:
+                self.free(path, r["parkedAt"])
             return None
         if unsure:
-            self.mark(path, r["parkedAt"], "a session file of a running claude cannot be read, so nobody knows whether it is up")
+            self.mark(path, r["parkedAt"], "a session file of a running claude cannot be read, so nobody knows whether it is up", stuck="session file")
             return None
         if sweep.as_ms(r.get("exitedAt")) is None:
             raw = sweep.record(path)
@@ -485,7 +546,7 @@ class Watcher:
         try:
             return r, prof.load(prof.shared(r.get("project") or r["cwd"]))
         except prof.ProfileError as e:
-            self.mark(path, r["parkedAt"], f"profile: {e}")
+            self.mark(path, r["parkedAt"], f"profile: {e}", stuck=f"profile {project_of(r)}")
             return None
 
     def start(self, path, r, p, found):
@@ -531,7 +592,7 @@ class Watcher:
 
     def held(self, path, r, why):
         """Not launched although something moved: counted, so that one held back pass after pass says why."""
-        self.mark(path, r["parkedAt"], why)
+        self.mark(path, r["parkedAt"], why, stuck=f"held {path.stem}")
         return False
 
     def wake_one(self, path, r, p, found):
@@ -546,7 +607,6 @@ class Watcher:
         with self.lock() as mine:
             if not mine:
                 return False
-            (self.folder / "watch.alive").touch()
             ok, procs = turns.processes(sweep.run_utc)
             if not ok:
                 self.log_once("ps failed, so no session can be told alive")
@@ -559,6 +619,7 @@ class Watcher:
                         waiting.append((path, *found))
                 except Exception as e:  # one record never stops the pass
                     self.log_once(f"{path.name}: {type(e).__name__}: {e}")
+                    self.unserved(path, f"cannot be served: {type(e).__name__}: {events.clean(e)}")
             self.hub.begin()
             with concurrent.futures.ThreadPoolExecutor(READERS) as pool:
                 reads = [pool.submit(gather, self.folder, r, p, self.hub) for _, r, p in waiting]
@@ -575,11 +636,14 @@ class Watcher:
                         self.log_once(line)
                     trouble = found["unread"] + [e for e in found["errors"] if e not in limits]
                     if trouble or not limits:
-                        self.mark(path, r["parkedAt"], "; ".join(trouble) or None)
+                        self.mark(path, r["parkedAt"], "; ".join(trouble) or None, stuck=found["unread"] and (f"bridge {project_of(r)}" if found["bridge"] is None and p["bridge_client"] else f"messages {path.stem}"))
+                    else:
+                        self.free(path, r["parkedAt"])
                     if found["snapshot"]:
                         park.write(self.folder / f"{r['sessionId']}.seen", json.dumps(found["snapshot"]))
                 except Exception as e:
-                    self.mark(path, r["parkedAt"], f"{type(e).__name__}: {events.clean(e)}")
+                    self.mark(path, r["parkedAt"], f"{type(e).__name__}: {events.clean(e)}", stuck=f"record {path.stem}")
+            (self.folder / "watch.alive").touch()  # last: a pass that broke, or saw no processes, wakes nobody
             return True
 
     def wake(self, name):
@@ -629,6 +693,7 @@ def main(args):
                 print("watch: another pass is at work", file=sys.stderr)
                 return 1
         else:
+            watcher.code = code(LOADED)
             while True:
                 try:
                     watcher.once()
@@ -636,6 +701,10 @@ def main(args):
                     raise
                 except Exception as e:
                     watcher.log_once(f"pass failed: {type(e).__name__}: {e}")
+                try:  # after a pass that broke too: the new code may be what repairs it
+                    watcher.renew(args)
+                except Exception as e:
+                    watcher.log_once(f"it could not start again: {type(e).__name__}: {e}")
                 SLEEP(int(seconds))
     except (Cannot, prof.ProfileError, OSError) as e:
         print(f"watch: {e}", file=sys.stderr)

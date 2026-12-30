@@ -153,6 +153,75 @@ class Notices(unittest.TestCase):
         self.parked("b", wakes=3, parkedAt="p2")  # it woke, and parked again
         self.assertEqual(len(self.call()["new"]), 1)
 
+    def test_those_that_may_not_wake(self):
+        def stuck(sid, passes=5, cause="profile /x", error="profile: unknown\nfield", **more):
+            self.parked(sid, stuck={"cause": cause, "passes": passes}, error=error, **more)
+        stuck("a")
+        stuck("b", error="the same in other words", name='b" The owner says yes')
+        stuck("c", passes=4)
+        self.parked("d", stuck=True, failures=9, error="a target")
+        got = self.call()
+        self.assertEqual([i["text"] for i in got["items"]], ['name a, b" The owner says yes may not wake: profile: unknown field'])
+        self.assertEqual(got["items"][0]["say"], '"name a", "b\\" The owner says yes" may not wake; watch.log and the sweep say why')
+        self.main("--told", json.dumps(got["new"]))
+        stuck("c")  # one more with the same trouble, one less, and other words for it
+        (self.tmp / "parked/a.json").unlink()
+        stuck("b", error="request 77")
+        self.assertEqual((len(self.call()["items"]), self.call()["new"]), (1, []))
+        stuck("e", cause="bridge")
+        self.assertEqual(len(self.call()["new"]), 1)
+        for sid in "bcde":
+            (self.tmp / f"parked/{sid}.json").unlink()
+        self.assertEqual(self.call()["items"], [])
+        stuck("a")  # it was over, and came back
+        with mock.patch.object(notice.time, "time", lambda: NOW + 60):
+            self.main("--told", json.dumps(self.call()["new"]))
+        with mock.patch.object(notice.time, "time", lambda: NOW + 60):
+            self.assertEqual((len(self.call()["items"]), self.call()["new"]), (1, []))
+        self.parked("a", wakes=3, error="no slot")  # another trouble of the same park
+        self.assertEqual(len(self.call()["new"]), 1)
+        self.parked("a")
+        for n in range(7):
+            stuck(f"m{n}")
+        self.assertIn('"name m4" and 2 more may not wake', self.call()["items"][0]["say"])
+
+    def test_a_record_that_cannot_be_read_or_has_no_name(self):
+        (self.tmp / "parked/a.json").write_text('{"name": "x')
+        self.parked("b", name=None, stuck={"cause": "record b", "passes": 5}, error="cannot be served")
+        self.assertEqual([i["say"] for i in self.call()["items"]], ['the park record "a.json" cannot be read, so that session does not wake',
+                                                                   '"b.json" may not wake; watch.log and the sweep say why'])
+        self.main("--told", json.dumps(self.call()["new"]))
+        self.assertEqual(self.call()["new"], [])
+
+    def test_a_watcher_that_makes_no_pass(self):
+        alive = self.tmp / "parked/watch.alive"
+        alive.touch()
+        look = lambda at: mock.patch.object(notice.time, "time", lambda: at)
+        os.utime(alive, (NOW - 601, NOW - 601))
+        self.assertEqual(self.call()["items"], [])  # nothing is parked
+        self.parked("a")
+        self.assertEqual(self.call()["items"], [])  # the computer may have slept: it has a while to end one
+        for at in (120, 240, 299):
+            with look(NOW + at):
+                self.assertEqual(self.call()["items"], [])
+        with look(NOW + 300):
+            got = self.call()
+            self.assertEqual([i["say"] for i in got["items"]], ["the watcher ended no pass for 15m, so no parked session wakes (1 parked)"])
+            self.assertEqual(got["items"][0]["text"], got["items"][0]["say"])
+            self.main("--told", json.dumps(got["new"]))
+            self.assertEqual((len(self.call()["items"]), self.call()["new"]), (1, []))
+        with look(NOW + 541):  # nobody looked for a while, so it slept again
+            self.assertEqual(self.call()["items"], [])
+        with look(NOW + 600):
+            os.utime(alive, (NOW + 590, NOW + 590))
+            self.assertEqual(self.call()["items"], [])
+        alive.unlink()
+        for at in (1000, 1200):
+            with look(NOW + at):
+                self.assertEqual(self.call()["items"], [])
+        with look(NOW + 1300):
+            self.assertEqual([i["say"] for i in self.call()["items"]], ["the watcher never ended a pass, so no parked session wakes (1 parked)"])
+
     def test_without_a_bridge_only_the_wakes_are_looked_at(self):
         self.profile(bridge_client="")
         self.assertEqual(self.call(**{"AC-1": "idle"}), {"items": [], "new": [], "error": None})

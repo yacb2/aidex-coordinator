@@ -81,6 +81,9 @@ There is one job for each Claude Code account and records folder. Its log is `wa
 parked, shows its error in the sweep and is tried again at growing intervals, at most hourly. To see a parked session now:
 `python3 <plugin>/scripts/watch.py wake "<exact name>"`.
 
+After an update of the plugin the watcher starts again by itself, within three minutes. When the new code does not start, the old one goes on and `watch.log`
+says why. A session that nothing can wake, or a watcher that ends no pass while one is parked, is told to the coordinator once.
+
 Pull requests are read once a pass for all the parked sessions that wait on them, and one that did not change costs nothing of GitHub's hourly limit.
 When that limit is used up, by whatever program, nothing is asked until it starts again: `watch.log` says so in one line, and no session is in trouble.
 

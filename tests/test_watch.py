@@ -826,7 +826,76 @@ class Failures(Base):
         self.record(flags="x", kept="yes")
         self.once()
         self.assertIn("cannot be served", self.read()["error"])
-        self.assertEqual((self.read()["kept"], self.launches), ("yes", []))
+        self.assertEqual((self.read()["kept"], self.launches, self.read()["stuck"]["passes"]), ("yes", [], 1))
+
+    def passes(self, n=1):
+        """How many passes in a row something kept it from waking, after n more."""
+        for _ in range(n):
+            self.once()
+        return (self.read().get("stuck") or {}).get("passes")
+
+    def test_only_what_keeps_it_from_waking_makes_it_stuck(self):
+        path = self.project / ".context/profiles/coordinator.json"
+        good, newer = path.read_text(), '{"a_field_of_a_newer_version": 1}'
+        self.record(until=["2030-01-01T09:00"], targets=[["ticket", "AC-12"]])
+        path.write_text(newer)
+        self.assertEqual([self.passes() for _ in range(6)], [1, 2, 3, 4, 5, 5])
+        self.assertEqual((self.read()["stuck"]["cause"], "a_field_of_a_newer_version" in self.read()["error"]), (f"profile {self.project}", True))
+        # A target that cannot be read is an error too, but a message still wakes this one.
+        path.write_text(good)
+        self.assertEqual(self.passes(6), None)
+        self.assertIn("ticket", self.read()["error"])
+        # Only passes in a row count, not the failures of another kind before them.
+        path.write_text(newer)
+        self.assertEqual(self.passes(), 1)
+        path.write_text(good)
+        self.record(until=["2030-01-01T09:00"], stuck={"cause": "bridge", "passes": 5}, error="x", failures=5)
+        self.passes()
+        self.assertFalse({"stuck", "error", "failures"} & set(self.read()))
+
+    def test_one_that_no_message_can_wake_is_stuck(self):
+        self.profile(bridge_client="/x/bridge")
+        self.bridge = None
+        self.record()
+        self.assertEqual((self.passes(5), self.read()["stuck"]["cause"]), (5, f"bridge {self.project}"))
+        self.bridge = []
+        self.assertIsNone(self.passes())
+        (self.folder / "s1.messages/1.txt").mkdir(parents=True)
+        self.assertEqual(self.passes(5), 5)
+        self.assertIn("messages:", self.read()["error"])
+        self.assertEqual(self.read()["stuck"]["cause"], "messages s1")
+
+    def test_a_read_that_breaks_is_stuck(self):
+        def broken(*a):
+            raise AttributeError("x")
+        self.record(failures="x")
+        self.patch(watch, "gather", broken)
+        self.assertEqual(self.passes(5), 5)
+
+    def test_one_that_breaks_the_pass_says_so_in_itself(self):
+        for change in ({"project": 5}, {"retryAt": "x"}):
+            with self.subTest(change=change):
+                self.record(**change)
+                self.assertEqual(self.passes(5), 5)
+                self.assertIn("cannot be served", self.read()["error"])
+
+    def test_one_that_is_up_is_not_stuck(self):
+        self.record(stuck={"cause": "bridge", "passes": 5}, error="x")
+        self.live(SINCE)
+        self.assertIsNone(self.passes())
+
+    def test_a_pass_that_looked_at_nobody_is_no_pass(self):
+        self.record()
+        self.patch(watch.turns, "processes", lambda run: (False, {}))
+        self.once()
+        self.assertFalse((self.folder / "watch.alive").exists())
+
+    def test_one_that_should_wake_and_is_held_back_is_stuck(self):
+        self.record(until=[DUE])
+        self.procs[40] = (1, START, "claude", f"{self.claude} --resume s1")
+        for _ in range(5):
+            self.once()
+        self.assertEqual((self.launches, self.read()["stuck"]["passes"]), ([], 5))
 
     def test_a_folder_where_another_watcher_works_is_refused(self):
         self.record(until=[DUE])
@@ -974,6 +1043,81 @@ class Calls(Base):
             self.main("--folder", str(self.folder), "run")
         self.assertEqual((len(passes), self.slept), (3, [60, 60, 60]))
         self.assertEqual(self.log().count("broke"), 1)
+
+    def looped(self, *codes, starts=(2, "", watch.__doc__)):
+        """The passes of a `run` that reads `codes`, one after each pass, until it is replaced or they end. (what was run, what replaced it)"""
+        reads, tried, replaced = iter(codes), [], []
+
+        def code(files):
+            try:
+                return next(reads)
+            except StopIteration:
+                raise Died() from None
+
+        def replace(path, argv):
+            replaced.append((path, argv))
+            raise Died()
+        self.patch(watch, "code", code)
+        self.patch(watch, "run", lambda *a: tried.append(a) or starts)
+        self.patch(watch.os, "execv", replace)
+        with self.assertRaises(Died):
+            self.main("--folder", str(self.folder), "run", "7")
+        return tried, replaced
+
+    def test_run_starts_again_once_its_code_changed(self):
+        tried, replaced = self.looped("old", "old", "new", "new")
+        script = str(ROOT / "scripts/watch.py")
+        self.assertEqual(tried, [([sys.executable, "-I", script], None, None)])
+        self.assertEqual(replaced, [(sys.executable, [sys.executable, "-I", script, "--folder", str(self.folder), "run", "7"])])
+        self.assertIn("starts again", self.log())
+
+    def test_run_starts_again_when_the_new_code_starts_with_a_warning(self):
+        self.assertEqual(len(self.looped("old", "new", "new", starts=(2, "", f"x.py:1: SyntaxWarning: y\n{watch.__doc__}"))[1]), 1)
+
+    def test_run_starts_again_when_the_old_code_breaks_each_pass(self):
+        def broken(watcher):
+            raise ValueError("broke")
+        self.patch(watch.Watcher, "once", broken)
+        self.assertEqual(len(self.looped("old", "new", "new")[1]), 1)
+
+    def test_run_goes_on_while_its_code_is_the_same_or_still_being_written(self):
+        for codes in (["old"] * 5, ["old", "a", "b", "c"], ["old", "a", "old", "a", "old"]):
+            with self.subTest(codes=codes):
+                self.assertEqual(self.looped(*codes), ([], []))
+
+    def test_run_goes_on_with_the_old_code_when_the_new_one_does_not_start(self):
+        for starts in ((1, "", "Traceback\nSyntaxError: broken"), (-1, "", "timed out"), (0, "", ""), (2, "", "python3: can't open file 'watch.py'")):
+            with self.subTest(starts=starts):
+                tried, replaced = self.looped("old", "new", "new", "new", starts=starts)
+                self.assertEqual((len(tried), replaced), (2, []))
+        self.assertEqual(self.log().count("SyntaxError: broken"), 1)
+
+    def test_a_replacement_that_the_system_refuses_ends_nothing(self):
+        def refused(path, argv):
+            raise OSError("no such python")
+        codes = iter(["old", "new", "new", "new"])
+        self.patch(watch, "code", lambda files: next(codes))
+        self.patch(watch, "run", lambda *a: (2, "", watch.__doc__))
+        self.patch(watch.os, "execv", refused)
+        self.patch(watch, "SLEEP", lambda s: self.slept.append(s) or (len(self.slept) == 3 and (_ for _ in ()).throw(Died())))
+        with self.assertRaises(Died):
+            self.main("--folder", str(self.folder), "run")
+        self.assertIn("no such python", self.log())
+
+    def test_the_code_is_every_file_of_the_plugin_that_was_loaded(self):
+        names = {pathlib.Path(f).name for f in watch.LOADED}
+        self.assertLessEqual({"watch.py", "park.py", "sweep.py", "events.py", "turns.py", "coordinator_profile.py"}, names)
+        a, b = self.tmp / "a.py", self.tmp / "b.py"
+        a.write_text("1")
+        b.write_text("2")
+        before = watch.code([a, b])
+        os.utime(a, (0, 0))
+        self.assertEqual(watch.code([a, b]), before)
+        b.write_text("3")
+        self.assertNotEqual(watch.code([a, b]), before)
+        b.unlink()
+        self.assertNotEqual(watch.code([a, b]), before)
+        self.assertEqual(watch.code([a, b]), watch.code([a, b]))
 
 
 class Launch(unittest.TestCase):
