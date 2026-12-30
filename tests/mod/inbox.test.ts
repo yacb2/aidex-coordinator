@@ -240,6 +240,19 @@ test('old, foreign and broken files are not drawn, and a request that nobody wri
   expect((await screen($)).text).not.toContain('ANSWER IS NEEDED')
 })
 
+test('only old files with a name of ours are taken away', async ($, on) => {
+  const { w, clock } = await coordinator($, on)
+  const mine = [file(), `${F}/answers/${ID}.json`]
+  const others = [`${F}/answers/notes.txt`, `${F}/asks/notes.json`]
+  for (const path of [...mine, ...others]) {
+    w.files[path] = '{}'
+    w.times[path] = clock.now() - 700_000
+  }
+  await pass(clock, 2000)
+  expect(mine.map(p => w.files[p])).toEqual([undefined, undefined])
+  expect(others.map(p => w.files[p])).toEqual(['{}', '{}'])
+})
+
 test('a worker that is not connected has no buttons', async ($, on) => {
   const { w, clock, key } = await coordinator($, on)
   w.files[file()] = raw('')

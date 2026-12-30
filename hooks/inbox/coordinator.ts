@@ -37,6 +37,7 @@ export async function show($: EngineInterface, folder: string) {
   await $.fs.write(`${folder}/public`, publicKey)
 }
 
+const isOurs = (f: { kind: string; name: string }) => f.kind === 'file' && /^[0-9a-f]{32}\.json$/.test(f.name)
 const headOf = (raw: string) => JSON.parse(raw) as { id: string; session: string }
 
 /** What is over at the end goes after a while; above one that still waits it keeps its place, so that no request ever moves under the
@@ -54,9 +55,9 @@ export async function look($: EngineInterface, folder: string, before: Asked[]):
   lookedAt = now
   const listed = await $.fs.list(`${folder}/asks`).catch(() => null)
   if (listed === null && before.length > 0) return before
-  const files = (listed ?? []).filter(f => f.kind === 'file' && /^[0-9a-f]{32}\.json$/.test(f.name))
+  const files = (listed ?? []).filter(isOurs)
   const old = files.filter(f => Math.abs(now - f.mtimeMs) > GONE_MS).map(f => `asks/${f.name}`)
-  for (const f of await $.fs.list(`${folder}/answers`).catch(() => [])) if (Math.abs(now - f.mtimeMs) > GONE_MS) old.push(`answers/${f.name}`)
+  for (const f of (await $.fs.list(`${folder}/answers`).catch(() => [])).filter(isOurs)) if (Math.abs(now - f.mtimeMs) > GONE_MS) old.push(`answers/${f.name}`)
   for (const name of old) await $.fs.remove(`${folder}/${name}`).catch(() => {})
   const isJudged = now - awakeAt >= JUMP_MS
   const here = new Set(files.map(f => f.name.slice(0, 32)))
