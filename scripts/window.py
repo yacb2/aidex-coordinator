@@ -158,7 +158,7 @@ def bring(name, folder):
     focus = os.path.join(folder, "focus.sh")
     if not os.path.isfile(focus):
         return no(f"it has a window already ({s['window']}), and window_commands has no focus.sh to bring it to the front")
-    return subprocess.run(["sh", focus, name]).returncode
+    return subprocess.run(["bash", focus, name]).returncode
 
 
 def main(args, is_asked=False):
@@ -194,11 +194,11 @@ def main(args, is_asked=False):
             return 1
     space = p["tiler_space"] if shutil.which("tatami") else ""
     if not space:
-        return subprocess.run(["sh", command, *rest]).returncode
+        return subprocess.run(["bash", command, *rest]).returncode
     before = windows(space)
     if before is not None and verb in ("open", "attach") and not is_asked:  # the new window does not take the keyboard from the owner
         tiler("hold", "8", capture_output=True)
-    code = subprocess.run(["sh", command, *rest]).returncode
+    code = subprocess.run(["bash", command, *rest]).returncode
     end, after = time.monotonic() + WAIT, None if before is None else windows(space)
     while code == 0 and after == before and after is not None and time.monotonic() < end:
         time.sleep(0.25)
