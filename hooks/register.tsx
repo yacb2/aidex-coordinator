@@ -64,6 +64,7 @@ let asking: Promise<Who | null> | null = null
 let sentTags = '{}'
 let tagsAt = 0
 let isKeepFailed = false
+let isKeyUnsaid = false
 const running: Record<string, Promise<void> | undefined> = {}
 const isAskedAgain: Record<string, boolean> = {}
 
@@ -419,7 +420,14 @@ async function openInbox($: EngineInterface, folder: string) {
 
 async function claimInbox($: EngineInterface, folder: string) {
   const self = await askAgain($)
-  if (self.kind === 'coordinator' && self.coordinator === self.name) await showKey($, folder)
+  if (self.kind !== 'coordinator' || self.coordinator !== self.name) return
+  try {
+    await showKey($, folder)
+    isKeyUnsaid = false
+  } catch (error) {
+    if (!isKeyUnsaid) $.ui.log(`aidex-coordinator: no worker can be answered from here: ${why(error)}`)
+    isKeyUnsaid = true
+  }
 }
 
 async function readInbox($: EngineInterface, folder: string) {
@@ -488,10 +496,6 @@ async function showSession($: EngineInterface, session: string, isParked: boolea
 }
 
 const reportAs = (self: Who, event: string, body: string) => `[${self.name}] ${ownName(self.events, event)}: ${body}`
-
-function hasRun(e: { tool_name: string; tool_input: unknown; agent_id?: string }) {
-  if (known?.kind === 'worker' && known.inbox) allowed(e.tool_name, e.agent_id ?? '', (e.tool_input ?? {}) as Record<string, unknown>)
-}
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -563,13 +567,10 @@ export const register: Register = on => {
     }
   })
 
-  // Not `tool.run`, which comes sooner: a hook there on every tool turns off the move of a call to the background, in every session.
-  on('classic.PostToolUse', ($, e, next) => {
-    hasRun(e)
-    return next(e)
-  })
-  on('classic.PostToolUseFailure', ($, e, next) => {
-    hasRun(e)
+  // Only the engine's own tools that ask often: a hook here turns off, for each tool that it may match, the move of a web call to the
+  // background and the live output of a served one. The dialogs of the others end with their turn.
+  on('tool.run', { tool: ['Bash', 'Edit', 'Write', 'NotebookEdit', 'AskUserQuestion'] }, ($, e, next) => {
+    if (known?.kind === 'worker' && known.inbox) allowed(e.tool, e.agentId ?? '', e as unknown as Record<string, unknown>)
     return next(e)
   })
 
@@ -920,19 +921,20 @@ export const register: Register = on => {
       top += r.lines.length + 2
       return [{ ...r, end, options: isAtTop && end === '' ? r.options : [] }]
     })
-    if (known?.inbox) placed(e.surface, JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines.length, r.options])]), now)
+    if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines.length, r.options])]), now)
     const settle = async (r: (typeof inbox)[number], option: string) => {
       if (!(await answer($, known!.inbox!, e.surface, r.id, r.raw, option))) $.ui.toast('The pane had just changed: look at it and press again.')
       else {
         const at = await $.clock.now()
-        await update($, requests, all => all.map(a => (a.raw === r.raw ? { ...a, end: `You answered: ${option}`, endedAt: at } : a)))
+        await update($, requests, all => all.map(a => (a.raw === r.raw ? { ...a, end: `Sent: ${option}`, endedAt: at } : a)))
       }
     }
+    const hasTitle = inbox.length + unplaced.length > 0
     const inboxRows = known?.inbox && (
       <Box flexDirection="column">
         <Text dimColor wrap="truncate-end">{`This coordinator: ${shownWords()}`}</Text>
-        {inbox.length > 0 && (
-          <Text bold color="warning" wrap="truncate-end">{ruled(` YOUR ANSWER IS NEEDED  ${asked.filter(a => a.end === '').length}  `)}</Text>
+        {hasTitle && (
+          <Text bold color="warning" wrap="truncate-end">{ruled(` YOUR ANSWER IS NEEDED  ${asked.filter(a => a.end === '').length}  ${unplaced.length > 0 ? `${unplaced.length} only in their windows  ` : ''}`)}</Text>
         )}
         {inbox.map(r => (
           <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
@@ -947,7 +949,7 @@ export const register: Register = on => {
               </Box>
             ) : (
               <Text color="warning" wrap="truncate-end">
-                {r.end !== '' ? ' ' : r.key === publicKeyOf() ? 'No buttons here: scroll to the top, or answer it in its window.' : 'Not connected: answer it in its window.'}
+                {r.end !== '' ? ' ' : r.key === publicKeyOf() ? isAtTop ? 'No buttons for this one: answer it in its window.' : 'Scroll to the top to answer it.' : 'Not connected: answer it in its window.'}
               </Text>
             )}
           </Box>
@@ -1001,7 +1003,7 @@ export const register: Register = on => {
       </Box>
     )
     if (!known?.inbox) return rest(height, 1)
-    const fixed = inbox.length > 0 ? top : 1
+    const fixed = hasTitle ? top : 1
     return (
       <Box flexDirection="column" paddingX={1}>
         {inboxRows}

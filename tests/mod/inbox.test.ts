@@ -73,10 +73,11 @@ test('a public key that cannot be written does not stop the pane', async ($, on)
   const { w, clock } = world(on, 'coordinator', { who: who('coordinator'), writesFail: true })
   await start($, clock)
   const sweeps = () => w.runs.filter(a => a[3] === 'data' && a[4] === 'sessions').length
-  await pass(clock, 2000)
+  await until(clock, () => w.logs.some(l => l.includes('no worker can be answered')))
   const before = sweeps()
-  await pass(clock, 61_000)
+  await pass(clock, 31_000)
   expect(sweeps()).toBeGreaterThan(before)
+  expect(w.logs.filter(l => l.includes('no worker can be answered'))).toHaveLength(1)
 })
 
 test('the words are the first line always, whatever a report says, and nothing else is there with nothing asked', async ($, on) => {
@@ -241,7 +242,7 @@ test('while an answer is written no other press counts', async ($, on) => {
   for (let i = 0; i < 100 && !isDone; i++) await pass(clock, 500)
   expect(isDone).toBe(true)
   expect([signed(w, ID), signed(w, B)]).toEqual([true, false])
-  expect((await screen($)).text).toContain(`You answered: ${YES}`)
+  expect((await screen($)).text).toContain(`Sent: ${YES}`)
 })
 
 test('one session has three requests in the pane at most', async ($, on) => {
@@ -293,6 +294,87 @@ test('only old files with a name of ours are taken away', async ($, on) => {
   expect(others.map(p => w.files[p])).toEqual(['{}', '{}'])
 })
 
+const view = async ($: Engine, bodyRows: number, more = {}) => {
+  const ui = await $.ui.mount({ ...PANE, ...more, props: { ...PANE.props, scroll: { offset: 0, bodyRows }, ...(more as { props?: object }).props } } as never)
+  const text = (await ui.findAll({ type: 'Text' })).map(x => x.text).join('\n')
+  const buttons = (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('inbox:')).map(b => b.key!)
+  return { ui, text, buttons }
+}
+
+test('places that are over make room for the requests that had none', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  const ids = ['1', '2', '3', '4', '5'].map(c => c.repeat(32))
+  for (const [i, id] of ids.entries()) {
+    w.files[file(id)] = raw(key, { id, session: SESSION.replace('1', `${i}`), input: { command: 'a\n'.repeat(4) } })
+    await pass(clock)
+  }
+  const first = await view($, 38)
+  expect(first.buttons).toHaveLength(6)
+  expect(first.text).toContain('2 only in their windows')
+  await first.ui.unmount()
+  for (const id of ids.slice(0, 3)) delete w.files[file(id)]
+  await pass(clock, 5000)
+  const soon = await view($, 38)
+  expect(soon.buttons).toEqual([])
+  await soon.ui.unmount()
+  await pass(clock, 8000)
+  const then = await view($, 38)
+  expect(then.text).not.toContain('Withdrawn')
+  expect(then.buttons).toHaveLength(4)
+  await then.ui.press({ key: `inbox:${ids[3]}:${YES}` })
+  expect(signed(w, ids[3]!)).toBe(false)
+  await pass(clock, 1600)
+  await then.ui.press({ key: `inbox:${ids[3]}:${YES}` })
+  expect(signed(w, ids[3]!)).toBe(true)
+})
+
+test('another request of the same size, or another size of the pane, starts the lock anew', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  await (await view($, 40)).ui.unmount()
+  await pass(clock, 2000)
+  const small = await view($, 30)
+  await small.ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(false)
+  await small.ui.unmount()
+  delete w.files[file()]
+  await pass(clock, 13_000)
+  w.files[file(B)] = raw(key, { id: B })
+  await pass(clock)
+  const other = await view($, 30)
+  await other.ui.press({ key: `inbox:${B}:${YES}` })
+  expect(signed(w, B)).toBe(false)
+})
+
+test('where the whole tree scrolls, there are buttons only at its top', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  for (const [offset, n] of [[0, 2], [3, 0]] as const) {
+    const { ui, text, buttons } = await view($, 40, { surface: 'desktop', props: { scroll: { offset, bodyRows: 40 } } })
+    expect(buttons).toHaveLength(n)
+    expect(text.includes('Scroll to the top')).toBe(n === 0)
+    await ui.unmount()
+  }
+})
+
+test('the block at the foot stays at the foot, under the requests', async ($, on) => {
+  const { w, clock } = world(on, 'coordinator', { who: { ...who('coordinator'), status: true }, status: { title: 'TODAY', at: null, rows: [{ label: 'T', items: ['x'] }] } })
+  await start($, clock)
+  await until(clock, () => w.files[`${F}/public`] !== undefined)
+  const heights = async () => {
+    const { ui } = await view($, 40)
+    const out = (await ui.findAll({ type: 'Box' })).map(b => (b.props as { minHeight?: number } | undefined)?.minHeight).filter(h => h !== undefined)
+    await ui.unmount()
+    return out
+  }
+  expect(await heights()).toEqual([39])
+  w.files[file()] = raw(w.files[`${F}/public`]!)
+  await pass(clock)
+  expect(await heights()).toEqual([32])
+})
+
 test('the requests stand over a board that scrolls by itself', async ($, on) => {
   const { w, clock, key } = await coordinator($, on)
   w.files[file()] = raw(key)
@@ -326,7 +408,7 @@ test('an answer pressed while the folder is read is not undone', async ($, on) =
   await again.ui.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(true)
   await pass(clock, 4000)
-  expect((await screen($)).text).toContain(`You answered: ${YES}`)
+  expect((await screen($)).text).toContain(`Sent: ${YES}`)
 })
 
 test('after a sleep of an hour nothing that still waits is taken away', async () => {
@@ -369,7 +451,7 @@ test('a changed public key is put back, but not by a coordinator that has a succ
   expect(w.files[`${F}/public`]).toBe(key)
   w.who = { ...who('coordinator'), coordinator: 'coordinator (2)' }
   w.files[`${F}/public`] = 'cd'.repeat(32)
-  await pass(clock, 61_000)
+  await pass(clock, 31_000)
   expect(w.files[`${F}/public`]).toBe('cd'.repeat(32))
 })
 
@@ -456,17 +538,21 @@ test('a text that is no option of the question answers nothing', async ($, on) =
 
 const asksNow = (w: { files: Record<string, string> }) => Object.keys(w.files).filter(p => p.startsWith(`${F}/asks/`))
 
-test('a Yes in its own window ends the wait: the tool has run, and nothing is asked in the pane any more', async ($, on) => {
+test('a Yes in its own window ends the wait: the tool runs, and nothing is asked in the pane any more', async ($, on) => {
   const { w, clock } = await connected($, on)
   void dialog($)
   void dialog($, { tool_input: { command: 'ls' } })
   void dialog($, question)
   await pass(clock)
   expect(asksNow(w)).toHaveLength(3)
-  await $.classic.PostToolUse({ tool_name: 'Bash', tool_input: { command: 'git push' } } as never)
+  await $.tool.run({ tool: 'Bash', command: 'git push', agentId: 'a1' } as never)
+  await pass(clock)
+  expect(asksNow(w)).toHaveLength(3) // the same command of a subagent
+  await $.tool.run({ tool: 'Bash', command: 'git push' } as never)
   await pass(clock)
   expect(asksNow(w).map(p => JSON.parse(w.files[p]!).input.command)).toEqual(['ls', undefined])
-  await $.classic.PostToolUse({ tool_name: 'AskUserQuestion', tool_input: { questions, answers: { 'Which?': 'A' } } } as never)
+  // Nothing beneath the mod answers this one in a test; the mod has heard it by then.
+  await $.tool.run({ tool: 'AskUserQuestion', questions, answers: { 'Which?': 'A' } } as never).catch(() => {})
   await pass(clock)
   expect(asksNow(w)).toHaveLength(1)
   await endTurn($, clock)
@@ -501,7 +587,7 @@ test('a dialog that was allowed before the pane heard of it is never asked there
   w.whoWaits = 2000
   void dialog($)
   await pass(clock)
-  await $.classic.PostToolUse({ tool_name: 'Bash', tool_input: { command: 'git push' } } as never)
+  await $.tool.run({ tool: 'Bash', command: 'git push' } as never)
   const before = w.writes.length
   await pass(clock, 5000)
   expect(w.writes.slice(before).filter(x => x.path.startsWith(`${F}/asks/`))).toEqual([])

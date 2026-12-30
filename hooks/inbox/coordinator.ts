@@ -20,7 +20,7 @@ let isSigning = false
 let lookedAt = 0
 let awakeAt = 0
 const over = new Set<string>() // answered or gone: an id never comes back with another text
-const places = new Map<string, { layout: string; at: number }>() // by surface
+const places = new Map<string, { ids: string[]; layout: string; at: number }>() // by surface
 
 export const publicKeyOf = () => publicKey
 export const shownWords = () => words
@@ -40,11 +40,12 @@ export async function show($: EngineInterface, folder: string) {
 const isOurs = (f: { kind: string; name: string }) => f.kind === 'file' && /^[0-9a-f]{32}\.json$/.test(f.name)
 const headOf = (raw: string) => JSON.parse(raw) as { id: string; session: string }
 
-/** What is over at the end goes after a while; above one that still waits it keeps its place, so that no request ever moves under the
- *  pointer. Nothing else takes a place away, not even a list that is full. */
+/** What is over goes after a while; above one that still waits in a place on the screen it keeps its own, so that no request ever moves
+ *  under the pointer. Nothing else takes a place away, not even a list that is full. */
 function trimmed(all: Asked[], now: number): Asked[] {
-  const last = all.findLastIndex(a => a.end === '' || now - a.endedAt < PLACE_MS)
-  return all.length > last + 1 ? all.slice(0, last + 1) : all
+  const shown = new Set([...places.values()].flatMap(p => p.ids))
+  const last = all.findLastIndex(a => (a.end === '' ? shown.has(headOf(a.raw).id) : now - a.endedAt < PLACE_MS))
+  return all.filter((a, i) => i <= last || a.end === '')
 }
 
 /** The requests, each as it was first read, in the order they came; `before` itself when nothing changed. */
@@ -85,8 +86,8 @@ export async function look($: EngineInterface, folder: string, before: Asked[]):
 export const merged = (looked: Asked[], now: Asked[]) => looked.map(a => now.find(n => n.raw === a.raw && n.end !== '') ?? a)
 
 /** Each drawing says what is in which place; the lock of a press starts anew when that changed. */
-export function placed(surface: string, layout: string, now: number) {
-  if (places.get(surface)?.layout !== layout) places.set(surface, { layout, at: now })
+export function placed(surface: string, ids: string[], layout: string, now: number) {
+  if (places.get(surface)?.layout !== layout) places.set(surface, { ids, layout, at: now })
 }
 
 /** Signs the text that was drawn over the button. False: the places had just changed, or another answer is on its way, or this one is over. */

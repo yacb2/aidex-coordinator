@@ -86,6 +86,8 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   needed the owner, the worker's window asks which words are there, among others that no pane shows. Until then, its dialogs are answered in its window.
 - **A restart of the coordinator, or a new version of this plugin, makes a new key**, and each open worker asks for the words once more. Nothing else can
   change the key that a worker trusts.
+- **A request that was allowed in the worker's window** leaves the pane when it runs; one of a web tool or of an MCP server, when the turn ends. A press
+  there does nothing any more, so the pane says what was sent, not what came of it.
 - **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, and more than three requests of
   one session. A hook of yours that denies or blocks has the last word.
 - **When anything fails, the dialog stays in the worker's window**, never a Yes.
