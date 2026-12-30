@@ -55,6 +55,9 @@ export type World = {
   writeWaits: number
   /** Milliseconds that each next list of a folder takes. */
   listWaits: number[]
+  /** The pane is behind the tab of another one. */
+  isBehind: boolean
+  redraws: number
   beneath: unknown
   /** The questions opened in this window, and the answer to each: its text, or a choice among the options. */
   asked: { question: string; options: string[] }[]
@@ -86,7 +89,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
     todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, dropsOwner: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
-    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, listWaits: [], beneath: {}, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
+    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, listWaits: [], isBehind: false, redraws: 0, beneath: {}, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
   const clock = mock.clock(on, { now: NOW })
@@ -194,7 +197,11 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
   })
   on('ui.close', () => ({ value: undefined }))
   const shown = { isShown: true, isFocused: false, isPlaced: true, plugin: 'aidex-coordinator' }
-  on('ui.panes', () => ({ value: w.opens.slice(-1).map(p => ({ ...p, ...shown })) }))
+  on('ui.panes', () => ({ value: w.opens.slice(-1).map(p => ({ ...p, ...shown, ...(w.isBehind ? { isShown: false } : {}) })) }))
+  on('ui.invalidate', () => {
+    w.redraws++
+    return { value: undefined }
+  })
   on('ui.log', (_, e) => {
     w.logs.push(JSON.stringify(e))
     return { value: undefined }

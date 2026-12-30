@@ -347,6 +347,75 @@ test('another request of the same size, or another size of the pane, starts the 
   expect(signed(w, B)).toBe(false)
 })
 
+test('a pane that was closed and opened again starts the lock anew', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  await (await view($, 40)).ui.unmount()
+  const waiting = () => $.command.run({ command: 'waiting', args: '', origin: { kind: 'composer' }, presentation: 'transcript' } as never)
+  await waiting()
+  await waiting() // at once: no look at the panes in between
+  await pass(clock, 100)
+  const again = await view($, 40)
+  await again.ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(false)
+  await pass(clock, 1600)
+  await again.ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(true)
+})
+
+test('a pane that was behind another one is drawn anew, and starts the lock anew', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  await (await view($, 40)).ui.unmount()
+  w.isBehind = true
+  await pass(clock, 5000)
+  expect(w.redraws).toBe(0)
+  w.isBehind = false
+  await pass(clock)
+  expect(w.redraws).toBe(1)
+  const again = await view($, 40)
+  await again.ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(false)
+  await pass(clock, 1600)
+  await again.ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(true)
+})
+
+test('a request that waits keeps the empty places above it, for as long as it waits', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  await pass(clock)
+  w.files[file(B)] = raw(key, { id: B, input: { command: 'rm x' } })
+  await pass(clock)
+  const row = async () => {
+    const { ui, text } = await view($, 40)
+    await ui.unmount()
+    const lines = text.split('\n')
+    // The buttons are no Text; the line in their place is.
+    return { row: lines.indexOf('| command: rm x') + (text.includes('| command: git push') ? 1 : 0), text }
+  }
+  const before = await row()
+  delete w.files[file()]
+  await pass(clock, 15_000)
+  const after = await row()
+  expect(after.text).toContain('Withdrawn')
+  expect(after.row).toBe(before.row)
+})
+
+test('the start of a local tool is heard, and that of a web or MCP tool is not', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const tools = ['Edit', 'Write', 'NotebookEdit', 'WebFetch', 'mcp__acme__send']
+  for (const tool of tools) void dialog($, { tool_name: tool, tool_input: { at: tool } })
+  await pass(clock)
+  expect(asksNow(w)).toHaveLength(5)
+  // Nothing beneath the mod runs them in a test; the mod has heard them by then, or never.
+  for (const tool of tools) await $.tool.run({ tool, at: tool } as never).catch(() => {})
+  await pass(clock)
+  expect(asksNow(w).map(p => JSON.parse(w.files[p]!).tool).sort()).toEqual(['WebFetch', 'mcp__acme__send'])
+})
+
 test('where the whole tree scrolls, there are buttons only at its top', async ($, on) => {
   const { w, clock, key } = await coordinator($, on)
   w.files[file()] = raw(key)

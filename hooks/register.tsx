@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { answer, begin, look, merged, placed, publicKeyOf, show as showKey, shownWords } from './inbox/coordinator'
+import { answer, begin, forget, look, merged, placed, publicKeyOf, show as showKey, shownWords } from './inbox/coordinator'
 import { draw } from './inbox/request'
 import { allowed, begun, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
@@ -65,6 +65,7 @@ let sentTags = '{}'
 let tagsAt = 0
 let isKeepFailed = false
 let isKeyUnsaid = false
+let isInSight = true
 const running: Record<string, Promise<void> | undefined> = {}
 const isAskedAgain: Record<string, boolean> = {}
 
@@ -430,7 +431,17 @@ async function claimInbox($: EngineInterface, folder: string) {
   }
 }
 
+/** Closed, or behind the tab of another pane. When it comes back it is drawn anew, for the lock counts from a drawing. */
+async function watchPane($: EngineInterface) {
+  const wasInSight = isInSight
+  isInSight = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
+  if (isInSight === wasInSight) return // another surface may still draw it
+  forget()
+  if (isInSight) $.ui.invalidate('ui.render')
+}
+
 async function readInbox($: EngineInterface, folder: string) {
+  await watchPane($)
   const before = await read($, requests)
   const after = await look($, folder, before)
   if (after !== before) await update($, requests, now => merged(after, now))
@@ -665,6 +676,11 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('ui.close', { id: PANE }, ($, e, next) => {
+    forget()
+    return next(e)
+  })
+
   on('command.run', { command: 'waiting' }, async ($, e, next) => {
     if (known?.kind !== 'coordinator') return next(e)
     const arg = e.args.trim()
@@ -675,6 +691,7 @@ export const register: Register = on => {
     if (arg !== '') return { text: 'Usage: /waiting [refresh]' }
     if ((await $.ui.panes()).some(pane => pane.id === PANE)) {
       await $.ui.close({ id: PANE })
+      forget() // the hook below does not hear a call of this same plugin
       return { text: 'Pane closed.' }
     }
     await $.ui.open({ id: PANE, title: TITLE, columns: COLUMNS })

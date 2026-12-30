@@ -90,6 +90,9 @@ export function placed(surface: string, ids: string[], layout: string, now: numb
   if (places.get(surface)?.layout !== layout) places.set(surface, { ids, layout, at: now })
 }
 
+/** The pane is not in sight any more: what was in which place was read by nobody since, so a press waits for the next drawing. */
+export const forget = () => places.clear()
+
 /** Signs the text that was drawn over the button. False: the places had just changed, or another answer is on its way, or this one is over. */
 export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string): Promise<boolean> {
   const at = places.get(surface)?.at
