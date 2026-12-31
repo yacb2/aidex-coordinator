@@ -57,8 +57,12 @@ export type World = {
   listWaits: number[]
   /** The pane is behind the tab of another one. */
   isBehind: boolean
+  /** Milliseconds that the time of day went on, or back, with no timer due: the computer slept, or the clock was set. */
+  jump: number
   redraws: number
   beneath: unknown
+  /** What the engine and the hooks beneath the mod decide of a call. */
+  verdict: unknown
   /** The questions opened in this window, and the answer to each: its text, or a choice among the options. */
   asked: { question: string; options: string[] }[]
   picks: (options: string[]) => string
@@ -89,10 +93,13 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
     todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, dropsOwner: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
-    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, listWaits: [], isBehind: false, redraws: 0, beneath: {}, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
+    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, listWaits: [], isBehind: false, jump: 0, redraws: 0, beneath: {}, verdict: { decision: 'ask' }, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
-  const clock = mock.clock(on, { now: NOW })
+  // A jump moves the time of day only: no timer comes due by it.
+  const jumping = ((event: string, hook: (...a: unknown[]) => unknown) => (on as unknown as (event: string, hook: unknown) => void)(event,
+    event === 'clock.now' ? async (...a: unknown[]) => ({ value: ((await hook(...a)) as { value: number }).value + w.jump }) : hook)) as unknown as On
+  const clock = mock.clock(jumping, { now: NOW })
   const KEPT = { plugin: 'aidex-coordinator', key: 'kept' } as const
   on('state.get', KEPT, async ($, e, next) => {
     const out = await next(e)
@@ -162,12 +169,13 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     return { result: { questions, answers: { [question]: w.picks(options) } } } as never
   })
   on('tool.run', { tool: 'Bash' }, () => ({ result: '' }) as never)
+  on('tool.check', { tool: 'Bash' }, () => w.verdict as never)
   on('classic.PermissionRequest', () => w.beneath as never)
   on('fs.list', async (_, e) => {
     const waits = w.listWaits.shift() ?? 0
     if (waits > 0) await clock.sleep(waits)
     const names = Object.keys(w.files).filter(p => p.startsWith(`${e.path}/`))
-    const now = await clock.now()
+    const now = clock.now() + w.jump
     return { value: names.map(p => ({ name: p.slice(e.path!.length + 1), kind: 'file', size: w.files[p]!.length, mtimeMs: w.times[p] ?? now, isLink: false })) } as never
   })
   on('fs.remove', (_, e) => {

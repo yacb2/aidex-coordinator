@@ -79,9 +79,13 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
 
 - **Buttons only on what can be read.** The requests stand fixed on top, and the rest of the pane scrolls under them. One that does not
   fit there whole is only named, to be answered in its window. A press counts only 1.5 seconds
-  after what is there was drawn there, a request that goes leaves its place empty for 10
+  after what is there was drawn there; that time starts anew when the pane comes back from behind another tab, from being closed or from a sleep of the
+  computer, and, on a screen that is not the terminal, when it is drawn after a pause as long. A press counts only 2.5 seconds after the one before, so a key held down answers nothing more. Another button of the
+  same request takes back an answer that is still on its way. A request that goes leaves its place empty for 10
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.
+- **What a hook of yours asks** says so on a line that begins with `!`, with its reason or that it is not known. It is asked
+  each time, also for a step that the owner has approved in a list. What a plugin above this one asks may have no such line.
 - **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text
   that was drawn. The worker's module checks it against its own request. A file that another program writes there answers nothing.
 - **Connecting a worker.** The first line of the pane is always five words made from the key: only that line counts. At the end of a turn that
@@ -90,13 +94,27 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   change the key that a worker trusts.
 - **A request that was allowed in the worker's window** leaves the pane when it runs; one of a web tool or of an MCP server, when the turn ends. A press
   there does nothing any more, so the pane says what was sent, not what came of it.
-- **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, and more than three requests of
-  one session. A hook of yours that denies or blocks has the last word.
+- **The switch is read again** at each press and at each dialog of a worker: switched off, no press counts and no other dialog is written, in open sessions
+  too; one that was already open keeps its file until it ends. Switching it on reaches the sessions that begin after it.
+- **Known limits:** a tab that was in front for less than a quarter of a second is not noticed, nor a pane that moves sideways at the same size. With
+  the pane behind another tab in the terminal, it takes no press from another screen either. Whether the terminal's own window is in front is not known: a click that brings it forward may press what is there.
+- **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, a tool of an MCP server with a
+  field whose name has other signs than letters, digits, `_`, `.` and `-`, or has "hook" in it, and more than three requests of one session. A hook of yours that denies or blocks has the last word.
+- **A No stops the turn of the worker**, as in its window: no step after it runs until somebody writes to that session, or a command that
+  it had left in the background ends: Claude Code then starts a turn there. A No to a subagent stops the subagent alone, so it leaves no row. The pane
+  then keeps a row for it, `STOPPED BY YOUR NO`, with what the No was to, from the next look at the sessions until it works again, parks or ends, or the
+  coordinator sets another line for it (by name: of two sessions with one name, for both). The answer "No" to a question stops nothing, so it leaves no row.
 - **When anything fails, the dialog stays in the worker's window**, never a Yes.
 - **What it does not stop:** a worker that changes its own settings or the code of the plugin, a program that types in the owner's terminal, and a text that
-  deceives the owner. The reason that a hook gives for asking is not in the request, so it is not drawn.
+  deceives the owner.
 
 The requests are in `tmp/coordinator-inbox` in Claude Code's folder.
+
+### Several steps with one Yes
+
+Workers are told this at their start, only with the switch on. There is no list of permissions, and nothing here answers for the owner. A worker puts the steps of one job in one question: each exact command on a line of
+its own, numbered, with "Yes, these N steps" and "No". With auto mode, that answer is the owner's word for those commands, and its check lets them run. What
+is not in the question, and what a hook asks for, is asked by itself. It is auto mode that compares, and a judgement can fail: it is no lock.
 
 ## The watcher
 

@@ -36,6 +36,19 @@ test("a worker's owner turn with no report is reported, once", async ($, on) => 
   expect(w.sends).toEqual([{ to: 'coordinator (2)', text: '[shop#40] OWNER-TURN: Pushed the fix.' }])
 })
 
+test('two turns that ended with the same words are told in two messages that differ', async ($, on) => {
+  // Claude Code drops a message that repeats the one before, and its notice of that starts a turn in the worker, also after a No.
+  const { w, clock } = world(on, 'worker')
+  await start($, clock)
+  for (const id of ['t1', 't2', 't3']) {
+    await turn($, clock, { answer: '' }, id)
+    await clock.advance(1000)
+  }
+  expect(w.sends).toHaveLength(3)
+  expect(new Set(w.sends.map(s => s.text)).size).toBe(3)
+  for (const s of w.sends) expect(s.text).toStartWith('[shop#40] OWNER-TURN: (no text)')
+})
+
 test("the project's own word for the event is used, and a long answer is cut", async ($, on) => {
   const { w, clock } = world(on, 'worker')
   w.who = { ...(w.who as object), events: { ...EVENTS, 'ROBIN-TURN': 'OWNER-TURN' } }

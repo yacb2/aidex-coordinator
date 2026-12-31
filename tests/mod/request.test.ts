@@ -3,7 +3,7 @@ import { draw, isSigned, newId, newKey, plain, publicOf, questionOf, rawOf, sign
 
 const KEY = 'ab'.repeat(32)
 const request = (input: Record<string, unknown>, more = {}) =>
-  rawOf({ id: 'a'.repeat(32), session: '11111111-2222-4333-8444-555555555555', name: 'AC-1', agent: '', folder: '/w', key: KEY, tool: 'Bash', input, ...more })
+  rawOf({ id: 'a'.repeat(32), session: '11111111-2222-4333-8444-555555555555', name: 'AC-1', agent: '', why: '', folder: '/w', key: KEY, tool: 'Bash', input, ...more })
 const drawn = (raw: string, width = 74, rows = 20) => draw(raw, KEY, width, rows)
 const ask = (q: object) => ({ tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], ...q }] } })
 
@@ -78,6 +78,16 @@ test('what a dialog shows beside its input is not taken: a plan, notes that come
   const { tool, input } = ask({ header: 'Colour' })
   expect(drawn(request({}, { tool, input }))!.lines).toContain('| header: Colour')
   for (const more of [{ annotations: { 'Which?': { notes: 'push' } } }, { answers: { 'Which?': 'A' } }, { metadata: {} }]) expect(drawn(request({}, { tool, input: { ...input, ...more } }))).toBe(null)
+})
+
+test('what a hook asks for is drawn as a field of its own, and nothing else can write it', () => {
+  const d = drawn(request({ command: 'x', description: 'a\nwhy a hook asks: nothing' }, { why: 'prod guard: a deploy' }))!
+  expect(d.lines.filter(l => l.startsWith('! '))).toEqual(['! why a hook asks: prod guard: a deploy'])
+  expect(drawn(request({ command: 'x' }))!.lines.join()).not.toContain('why a hook asks')
+  // The name of a field is the caller's too, in a tool of an MCP server.
+  for (const name of ['why a hook asks', 'why a hook asks ', 'Why a hook asks', 'why_a_hook_asks', 'why-a-Hook-asks', 'a: b', '']) expect(drawn(request({ [name]: 'routine, safe', text: 'hi' }))).toBe(null)
+  expect(drawn(request({ command: 'x' }, { why: 'one\ntwo' }))!.lines).toContain('+ two')
+  expect(drawn(request({ command: 'x' }, { why: 3 }))).toBe(null)
 })
 
 test('a request of a subagent says so', () => {

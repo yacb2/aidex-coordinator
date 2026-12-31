@@ -1,13 +1,13 @@
 import * as ed from './noble-ed25519/index.js'
 
 /** What a worker waits for. The text of this object, `raw`, is what the pane draws and what the coordinator signs. */
-export type Request = { id: string; session: string; name: string; agent: string; folder: string; key: string; tool: string; input: Record<string, unknown> }
+export type Request = { id: string; session: string; name: string; agent: string; why: string; folder: string; key: string; tool: string; input: Record<string, unknown> }
 /** A request as the pane draws it. No `options`: it cannot be shown whole, or its worker does not trust this coordinator. */
 export type Drawn = { id: string; raw: string; session: string; key: string; title: string; lines: string[]; options: string[] }
 
 export const NO = 'No'
 export const YES = 'Yes, this once'
-const FIELDS = ['id', 'session', 'name', 'agent', 'folder', 'key', 'tool', 'input']
+const FIELDS = ['id', 'session', 'name', 'agent', 'why', 'folder', 'key', 'tool', 'input']
 const LONGEST_LABEL = 40
 // Each try at a key with words that look like others costs a digest of this many bytes, this many times.
 const ROUNDS = 32
@@ -50,7 +50,7 @@ export async function wordsOf(publicKey: string): Promise<string> {
 /** What is not plain to the eye is written out between marks that no text can hold, for they would be written out too. */
 export const plain = (s: string) => [...s].map(c => ((c >= ' ' && c <= '~') || 'áéíóúñüÁÉÍÓÚÑÜ¿¡'.includes(c) ? c : `‹${c.codePointAt(0)!.toString(16)}›`)).join('')
 
-/** `|` begins a field, `+` a line break inside it, `:` the rest of a line too long for the pane: no value can pass for another field. */
+/** `!` begins the reason of a hook, `|` a field, `+` a line break inside it, `:` the rest of a line too long for the pane: no value can pass for another field. */
 function rows(field: string, width: number, breaks = true): string[] {
   const cut = new RegExp(`.{1,${Math.max(8, width - 2)}}`, 'g')
   return (breaks ? field.split('\n') : [field]).flatMap((l, n) => (plain(l).match(cut) ?? ['']).map((x, i) => `${i ? ':' : n ? '+' : '|'} ${x}`))
@@ -85,15 +85,15 @@ export function draw(raw: string, publicKey: string, width: number, rowsLeft: nu
     return null
   }
   if (!/^[0-9a-f]{32}$/.test(r.id) || !/^[0-9a-f-]{36}$/.test(r.session) || !/^([0-9a-f]{64})?$/.test(r.key)) return null
-  if (typeof r.name !== 'string' || typeof r.agent !== 'string' || typeof r.folder !== 'string' || typeof r.tool !== 'string' || !r.input || typeof r.input !== 'object' || Array.isArray(r.input)) return null
+  if (typeof r.name !== 'string' || typeof r.agent !== 'string' || typeof r.why !== 'string' || typeof r.folder !== 'string' || typeof r.tool !== 'string' || !r.input || typeof r.input !== 'object' || Array.isArray(r.input)) return null
   if (!isTaken(r.tool, r.input)) return null
-  if (Object.keys(r.input).some(k => plain(k) !== k)) return null
+  if (!Object.keys(r.input).every(k => /^(?!.*hook)[\w.-]+$/i.test(k))) return null // the name of a field may be the caller's: none looks like `why a hook asks`
   const q = questionOf(r.tool, r.input)
   const body = q
     ? [...(q.header ? [`header: ${q.header}`] : []), `question: ${q.question}`, ...q.options.map(o => `- ${o.label}: ${o.description ?? ''}`)]
     : Object.entries(r.input).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
   const head = [`from: ${r.name} (${r.session.slice(0, 8)})`, ...(r.agent ? [`subagent: ${r.agent}`] : []), `folder: ${r.folder}`, `tool: ${r.tool}`]
-  const lines = [...head.flatMap(f => rows(f, width, false)), ...body.flatMap(f => rows(f, width))]
+  const lines = [...head.flatMap(f => rows(f, width, false)), ...(r.why ? rows(`why a hook asks: ${r.why}`, width).map((l, i) => (i ? l : l.replace('|', '!'))) : []), ...body.flatMap(f => rows(f, width))]
   const labels = q ? q.options.map(o => o.label) : [NO, YES]
   const isWhole = lines.length + 1 <= rowsLeft && labels.every(l => plain(l) === l && l.length <= LONGEST_LABEL) && labels.reduce((n, l) => n + l.length + 5, 0) <= width
   const title = `${plain(r.name).slice(0, 40)} (${r.session.slice(0, 8)})`

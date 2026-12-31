@@ -8,6 +8,8 @@ const PLACE_MS = 10_000 // an empty place at the end stays this long, so that a 
 const JUMP_MS = 5_000 // between two looks: the computer slept, and the files of the workers look old for a moment
 const GONE_MS = 600_000 // a file that nobody took away
 const SETTLE_MS = 1_500 // a press sooner after a drawing with other places was meant for what was there before
+const HELD_MS = 2_500 // after any press, that no key held down answers twice, or the next request: the first repeat of a key held down comes up to 1.8 s later on macOS
+const SIGHT_MS = 1_000 // the pane is looked for four times a second: an older look says nothing about now
 const MOST = 20
 const MOST_OF_ONE = 3
 const MOST_BYTES = 64_000
@@ -16,11 +18,13 @@ const MOST_BYTES = 64_000
 let key: Uint8Array | null = null
 let publicKey = ''
 let words = ''
-let isSigning = false
+let pressedAt = 0 // the last press, whether it counted or not and whatever was drawn or hidden since
+let signing: { id: string; option: string; isTakenBack: boolean } | null = null // the answer that is on its way
 let lookedAt = 0
 let awakeAt = 0
+let seenAt = 0 // the last look that found the pane in sight; 0 when the last look did not
 const over = new Set<string>() // answered or gone: an id never comes back with another text
-const places = new Map<string, { ids: string[]; layout: string; at: number }>() // by surface
+const places = new Map<string, { ids: string[]; layout: string; at: number; drawnAt: number }>() // by surface
 
 export const publicKeyOf = () => publicKey
 export const shownWords = () => words
@@ -85,28 +89,54 @@ export async function look($: EngineInterface, folder: string, before: Asked[]):
 /** The list that was looked up, with what was pressed meanwhile: an answer is never undone. */
 export const merged = (looked: Asked[], now: Asked[]) => looked.map(a => now.find(n => n.raw === a.raw && n.end !== '') ?? a)
 
-/** Each drawing says what is in which place; the lock of a press starts anew when that changed. */
+/** Each drawing says what is in which place. The lock of a press starts anew when that changed. A terminal that was away is known by the looks at
+ *  the pane (`sighted`); of another screen nothing tells, so there it starts anew too when it was not drawn for as long as the lock lasts. Any other
+ *  drawing keeps the start, else a board that is drawn anew would refuse who has read it for long. */
 export function placed(surface: string, ids: string[], layout: string, now: number) {
-  if (places.get(surface)?.layout !== layout) places.set(surface, { ids, layout, at: now })
+  const was = places.get(surface)
+  const isKept = was?.layout === layout && now >= was.drawnAt && (surface === 'terminal' || now - was.drawnAt < SETTLE_MS)
+  places.set(surface, { ids, layout, at: isKept ? was.at : now, drawnAt: now })
 }
 
 /** The pane is not in sight any more: what was in which place was read by nobody since, so a press waits for the next drawing. */
 export const forget = () => places.clear()
 
-/** Signs the text that was drawn over the button. False: the places had just changed, or another answer is on its way, or this one is over. */
-export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string): Promise<boolean> {
-  const at = places.get(surface)?.at
-  if (key === null || isSigning || over.has(id) || at === undefined) return false
-  isSigning = true
+const isSeen = (now: number) => seenAt > 0 && now >= seenAt && now - seenAt <= SIGHT_MS
+
+/** One look at where the pane is. True: it is back, or nobody looked for a while (a sleep, another time of day), so it has to be drawn anew. */
+export function sighted(isShown: boolean, now: number): boolean {
+  const isSame = isShown ? isSeen(now) : seenAt === 0
+  seenAt = isShown ? now : 0
+  if (!isSame) forget()
+  return isShown && !isSame
+}
+
+/** Signs the text that was drawn over the button. `early`: the places had just changed, or another answer is on its way, or this one is over.
+ *  Another button of the same request takes back an answer that is still on its way, from any screen.
+ *  `off`: the switch is off by now. */
+export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
+  const now = await $.clock.now()
+  const place = places.get(surface)
+  const isHeld = now >= pressedAt && now - pressedAt < HELD_MS
+  pressedAt = now
+  if (signing !== null) {
+    if (signing.id === id && signing.option !== option) signing.isTakenBack = true
+    return 'early'
+  }
+  if (isHeld || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS) return 'early'
+  const { at } = place
+  const mine = { id, option, isTakenBack: false }
+  signing = mine
   try {
-    if ((await $.clock.now()) - at < SETTLE_MS || places.get(surface)?.at !== at || over.has(id)) return false
+    if (!(await isOn())) return 'off'
+    if (mine.isTakenBack || places.get(surface)?.at !== at || over.has(id)) return 'early'
     over.add(id)
     await $.fs.write(`${folder}/answers/${id}.json`, JSON.stringify({ answer: option, mark: await sign(key, raw, option) }))
-    return true
+    return 'sent'
   } catch (error) {
     over.delete(id)
     throw error
   } finally {
-    isSigning = false
+    signing = null
   }
 }

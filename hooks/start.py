@@ -55,7 +55,10 @@ def build(part, p, kind, path):
     """The text and where the whole of it can be read."""
     if part == "core" and kind != "named":
         source = ROOT / "core" / f"{kind}.md"
-        return prof.fill(source.read_text(), p), source
+        text = source.read_text()
+        if kind == "worker" and p["inbox"] is True:
+            text += "\n" + (ROOT / "core/worker-steps.md").read_text()
+        return prof.fill(text, p), source
     if part == "project":
         source = path.with_suffix("") / EXTRA[kind]
         texts = [] if kind == "named" else [settings(p)]
