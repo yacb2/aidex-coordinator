@@ -105,14 +105,19 @@ class Event(unittest.TestCase):
 
     def test_a_relayed_go_is_a_go_only_where_the_settings_list_the_project(self):
         go = self.text("[tower] RELAYED GO: \"yes\"", "AC-2", "1")
-        self.assertIn("A relayed go counts as a go only in", go)
-        self.assertIn("In any other project, or with no such line, it is not a go", go)
-        self.assertIn("it is the go for the exact steps it quotes", go)
-        self.assertIn("one whose content or target moved, is asked as below", " ".join(go.split()))
+        go = " ".join(go.split())
+        for phrase in ("A relayed go counts as a go only in", "In any other project, or with no such line, it is not a go",
+                       "Only when the message itself came from `tower`", "for the steps that Robin's own words name",
+                       "Read the head and the threads again", "If it names no head, draft or version, or that one moved",
+                       "A condition in those words counts only if a command decides it", "green at its first run on the head that goes out", "A step they do not name",
+                       "A failure, a part skipped, a fix in between or a condition that needs judgement"):
+            self.assertIn(phrase, go)
 
     def test_what_waits_is_first_checked_against_what_was_already_said(self):
         needs = " ".join(self.text("[AC-1 login] NEEDS-OWNER: a dialog").split())
         self.assertLess(needs.index("Did Robin already order it"), needs.index("Tell Robin: the window"))
+        self.assertIn("after the check of step 4, send it with the exact words, when they were said and the head or draft they were for", needs)
+        self.assertRegex(needs, r"4\. Read the draft or the round before you announce it")
         self.assertIn("Pass only what Robin said, never what you infer", needs)
         self.assertIn("Never what others will see, production, a deletion, money, secrets, settings, rules, hooks, taste or scope", needs)
         self.assertIn("only if the project's own text lets you settle it", needs)
@@ -120,9 +125,12 @@ class Event(unittest.TestCase):
         blocked = " ".join(self.text("[AC-1 login] BLOCKED: refused").split())
         self.assertIn("what Robin had already ordered", blocked)
         self.assertIn("only Robin adds it", blocked)
+        self.assertIn("The permission check of auto mode (not a hook)", blocked)
+        self.assertIn("Only for an order given for good", blocked)
+        self.assertIn("Never run the refused command for the worker", blocked)
         self.assertIn("never override a refusal of anything others will see", blocked)
         page = " ".join(self.text("[AC-1 login] PAGE-READY: round 2").split())
-        self.assertIn("promises a second yes", page)
+        self.assertRegex(page, "promises a second yes.*goes back to the worker")
 
     def test_no_profile_or_a_broken_one(self):
         profile = self.folder.with_suffix(".json")
@@ -134,7 +142,7 @@ class Event(unittest.TestCase):
     def test_every_procedure_is_short_and_named_in_its_core_text(self):
         for kind in ("coordinator", "worker"):
             for f in (ROOT / "events" / kind).glob("*.md"):
-                self.assertLess(len(f.read_text()), 1500, f.name)
+                self.assertLess(len(f.read_text()), 1600, f.name)
                 self.assertNotIn("{{", self.text(f"[tower] {f.stem}: x", *(("tower",) if kind == "coordinator" else ("AC-2", "1"))))
         core = (ROOT / "core/coordinator.md").read_text()
         named = {f.stem for f in (ROOT / "events/coordinator").glob("*.md")} - {"REQUEST"}
