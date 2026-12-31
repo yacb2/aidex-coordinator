@@ -486,6 +486,42 @@ test('a key whose first repeat comes late does not answer either', async ($, on)
   expect(await yes(B)).toBe(true)
 })
 
+test('a key that went down before the pane was seen to be back does not answer', async ($, on) => {
+  const { w, clock, ui } = await drawnFor($, on, 3000)
+  const press = async () => {
+    await ui.press({ key: `inbox:${ID}:${YES}` })
+    return signed(w, ID)
+  }
+  w.isBehind = true
+  await clock.advance(300)
+  w.isBehind = false
+  expect(await press()).toBe(false)
+  for (let i = 0; i < 18; i++) {
+    await clock.advance(100)
+    await ui.redraw()
+  }
+  expect(await press()).toBe(false)
+  await clock.advance(1300)
+  await ui.redraw()
+  await clock.advance(1300)
+  expect(await press()).toBe(true)
+})
+
+test('the press that takes a No back is not a Yes when its key is held', async ($, on) => {
+  const { w, clock, ui } = await drawnFor($, on, 2000)
+  const press = (option: string) => void ui.press({ key: `inbox:${ID}:${option}` })
+  w.whoWaits = 1000
+  press('No')
+  await pass(clock, 300)
+  for (let i = 0; i < 30; i++) {
+    press(YES)
+    await pass(clock, 100)
+  }
+  for (let i = 0; i < 400; i++) await clock.settle()
+  await pass(clock, 1100)
+  expect(signed(w, ID)).toBe(false)
+})
+
 for (const [name, id, option, isSent] of [
   ['a No takes back a Yes that is not sent yet', ID, 'No', false],
   ['the same button pressed twice sends one answer', ID, YES, true],

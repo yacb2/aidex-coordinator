@@ -18,6 +18,7 @@ const MOST_BYTES = 64_000
 let key: Uint8Array | null = null
 let publicKey = ''
 let words = ''
+let refusedAt = 0 // the last press that did not count, whatever was drawn or hidden since
 let signing: { id: string; option: string; isTakenBack: boolean } | null = null // the answer that is on its way
 let lookedAt = 0
 let awakeAt = 0
@@ -94,7 +95,7 @@ export const merged = (looked: Asked[], now: Asked[]) => looked.map(a => now.fin
 export function placed(surface: string, ids: string[], layout: string, now: number) {
   const was = places.get(surface)
   const isKept = was?.layout === layout && now >= was.drawnAt && now - was.drawnAt < SETTLE_MS
-  places.set(surface, { ids, layout, at: isKept ? was.at : Math.max(now, was?.at ?? 0), drawnAt: now })
+  places.set(surface, { ids, layout, at: isKept ? was.at : now, drawnAt: now })
 }
 
 /** The pane is not in sight any more: what was in which place was read by nobody since, so a press waits for the next drawing. */
@@ -118,10 +119,12 @@ export async function answer($: EngineInterface, folder: string, surface: string
   const place = places.get(surface)
   if (signing !== null) {
     if (signing.id === id && signing.option !== option) signing.isTakenBack = true
+    refusedAt = now
     return 'early'
   }
-  if (key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS) {
-    if (place !== undefined) place.at = now + HELD_MS - SETTLE_MS // a key held down presses again and again: it never gets there
+  const isHeld = now >= refusedAt && now - refusedAt < HELD_MS
+  if (isHeld || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS) {
+    refusedAt = now // a key held down presses again and again: it never gets there
     return 'early'
   }
   const { at } = place
