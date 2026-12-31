@@ -80,6 +80,7 @@ let nextIsOwner = false
 let isFirstTurn = true
 let turns = 0
 let isDraftFailed = false
+let lastTold = '' // the last message of `tell`
 let promptFile: string | null = null
 let drafting: Promise<void> = Promise.resolve()
 
@@ -510,7 +511,7 @@ async function tell($: EngineInterface, label: string, line: (self: Who) => stri
       return
     }
     const to = self.coordinatorId ? { sessionId: self.coordinatorId } : self.coordinator
-    const sent = await $.session.send({ to, text })
+    const sent = await $.session.send({ to, text: unlike(text, await $.clock.now()) })
     if (!sent.isDelivered) $.ui.log(`aidex-coordinator: ${label} not delivered: ${sent.reason}`)
   } catch (error) {
     $.ui.log(`aidex-coordinator: ${label} not sent: ${why(error)}`)
@@ -521,6 +522,13 @@ async function tell($: EngineInterface, label: string, line: (self: Who) => stri
 async function showSession($: EngineInterface, session: string, isParked: boolean) {
   if (isParked) $.ui.toast(`Waking ${clean(session)}: its window opens in a moment`)
   await launch($, [...script($, 'window.py'), 'show', session], session, SHOW_MS)
+}
+
+/** Claude Code drops a message that repeats the one before, and its notice of that starts a turn here, also after a No. */
+function unlike(text: string, now: number) {
+  const isAgain = text === lastTold
+  lastTold = text
+  return isAgain ? `${text} (again, ${new Date(now).toTimeString().slice(0, 8)})` : text
 }
 
 const reportAs = (self: Who, event: string, body: string) => `[${self.name}] ${ownName(self.events, event)}: ${body}`
