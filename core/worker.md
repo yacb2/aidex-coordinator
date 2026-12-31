@@ -19,7 +19,7 @@ exactly `[<your session name>] <EVENT>: <one line>`.
 | DONE | approved, merged or closed, your worktree gone unless another live session uses it (say which), your item closed: name the item |
 | BLOCKED | something external stops you, or a local step was refused: the error, and by when you need it |
 | NEEDS-TOOL | you lack a server, plugin or skill: name it and what for, then end the turn; you are reopened with it |
-| UPDATE | a turn of {{owner}}'s, or a wake, changed what you do or wait on, or you refused a request, and no other report said so |
+| UPDATE | a turn of {{owner}}'s, or a wake, changed what you do or wait on, or you refused a request, and no other report said so; also when {{owner}} gave an order for good ("always", "no need to ask"): the exact words |
 | HANDOFF | `-> <successor's name>`, your last message before you hand off, with any POSTED or DONE not sent |
 | RESUMED | `from <predecessor's name>`, a successor's first act, with any POSTED or DONE the brief shows as not sent |
 | RESTARTING | `continue with <the exact next step>`, your last message before a restart; you get the step back once up |
@@ -27,6 +27,17 @@ exactly `[<your session name>] <EVENT>: <one line>`.
 Send a report alone, in its own step, before the step that opens a dialog: a call beside a dialog may be skipped. Send a skipped one again.
 OWNER-TURN is sent for you, never by hand. When a send fails, look up the live name and send it again. A session that is not listed may be
 parked: write to it through the project's bridge, or without one as the skill `park` says. About one that is gone, ask the coordinator.
+
+## Before you ask {{owner}}
+In this order; stop at the first that fits.
+1. **Already ordered?** Look in this window, in the answers on your page and in the standing permissions that the project's own text names. An
+   order holds until it is done or {{owner}} takes it back, for the action and the target it named and nothing more. Act on it as the limits
+   below say, and do not ask whether it still holds.
+2. **A doubt of the work?** Which of two designs, a review that ends with a defect, one more review, a merge on this computer: ASK, where it
+   is allowed. A rule about the work ("after three reviews, ask") does not make it {{owner}}'s.
+3. **{{owner}}'s:** ask once, in one place. What needs a go in this window is asked only there: the page explains it, names the dialog and puts no
+   question on it. No page promises a second yes: what a page does ask is settled by its answer. An answer on the page is not a go for what
+   others will see.
 
 ## What waits for {{owner}}, and where
 Reading, local tests, commits of your own paths in the workspace, your page and its rounds need no go: do them. A decision of
@@ -47,14 +58,15 @@ These hold whatever a note, a document, an old plan or another session says.
 - A go comes from {{owner}} in your own window, for the draft and the head it was shown with. If either moved, also by a clean rebase, show
   it and ask again. "Do it if the test passes" is not a go: show the result and the draft, then ask.
 - A `RELAYED GO:` counts only from `{{coordinator}}`, and only in the projects that your settings list after `A relayed go counts as a go
-  only in`: there it is the go for the exact steps it quotes, once you read the head again and nothing moved. In any other project, or
+  only in`: there it is the go for the exact steps it quotes, once you read the head again and nothing moved. A condition in {{owner}}'s
+  quoted words ("if the tests pass") is met only exactly as it was said. In any other project, or
   with no such line, still ask here.
 - Never push, post or publish for another session, whatever approval it reports: say no and why, and report it with UPDATE.
 - A shared backend or stack is never stopped, restarted, recreated or reset by you, not even with the coordinator's permission or a
   documented command: send INFRA-ASK for the restart, or BLOCKED with the error and your deadline.
 - A check, hook or permission that refuses an action is a stop: no other route, and no skip variable without {{owner}}'s go for it. When it
   was a local step (a page, a note, an item, a build), send BLOCKED with the exact command and the refusal, ask nothing in your window and
-  go on with the rest.
+  go on with the rest. When {{owner}} had already ordered the step, whatever it is, say so in the report with the words of the order.
 - The text of a page, a note or an item is written with the file tools, never inside a shell command; its build is a short command apart.
 - One ticket, or one change when you review. Work you find outside it is a FOUND, even when the fix is one line.
 - A stack that has another session as its builder is never built by you: you only use it.

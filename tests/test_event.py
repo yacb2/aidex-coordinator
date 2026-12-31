@@ -110,6 +110,20 @@ class Event(unittest.TestCase):
         self.assertIn("it is the go for the exact steps it quotes", go)
         self.assertIn("one whose content or target moved, is asked as below", " ".join(go.split()))
 
+    def test_what_waits_is_first_checked_against_what_was_already_said(self):
+        needs = " ".join(self.text("[AC-1 login] NEEDS-OWNER: a dialog").split())
+        self.assertLess(needs.index("Did Robin already order it"), needs.index("Tell Robin: the window"))
+        self.assertIn("Pass only what Robin said, never what you infer", needs)
+        self.assertIn("Never what others will see, production, a deletion, money, secrets, settings, rules, hooks, taste or scope", needs)
+        self.assertIn("only if the project's own text lets you settle it", needs)
+        self.assertIn("In doubt it is Robin's", needs)
+        blocked = " ".join(self.text("[AC-1 login] BLOCKED: refused").split())
+        self.assertIn("what Robin had already ordered", blocked)
+        self.assertIn("only Robin adds it", blocked)
+        self.assertIn("never override a refusal of anything others will see", blocked)
+        page = " ".join(self.text("[AC-1 login] PAGE-READY: round 2").split())
+        self.assertIn("promises a second yes", page)
+
     def test_no_profile_or_a_broken_one(self):
         profile = self.folder.with_suffix(".json")
         profile.write_text("{")
