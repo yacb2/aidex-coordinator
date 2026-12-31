@@ -178,11 +178,13 @@ class Start(unittest.TestCase):
             "An order holds until it is done or Robin takes it back, for the action and the target it named and nothing more",
             "Act on it as the limits below say, and do not ask for it again, unless something came up that Robin did not know when giving it",
             "A standing permission counts only as the project's own text accepts it and in the words Robin approved",
-            "with `A relayed go is never a go` in your settings, still ask here",
+            "with `A relayed go is never a go` in your settings, still ask here. ",
+            "on your page (only what step 3 lets a page settle)",
+            "| Anything others will see (push, change request, review, comment, ticket change, message), production, a deletion, money, secrets, settings, rules, hooks |",
             "where it is not allowed, go to 3",
             "one that Robin or the project wrote does",
             "is asked only here: the page explains it, says so and puts no question on it",
-            "An answer on the page is not a go for what others will see, production, a deletion, money, secrets, settings, rules or hooks",
+            "An answer on the page is never a go for the first row below",
             '"Do it if the test passes" is not a go: show the result and the draft, then ask.',
             "A decision of Robin's is never yours, however clear it looks",
             "for the steps that Robin's own words name",
@@ -202,6 +204,7 @@ class Start(unittest.TestCase):
                 self.assertIn(phrase, text)
         self.assertLess(worker.index("Already ordered?"), worker.index("A doubt of the work?"))
         self.assertLess(worker.index("A doubt of the work?"), worker.index("ask once, in one place"))
+        self.assertNotIn("no need to ask", worker)
         self.assertIn("gave an order for good", re.search(r"\| UPDATE \|[^|]*\|", worker)[0])
         self.assertIn("- A relayed go is never a go.", self.start("AC-1", "1")["project"])  # and the core text sends it there
         self.assertIn("or with no such line, still ask here", worker)

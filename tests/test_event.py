@@ -109,7 +109,8 @@ class Event(unittest.TestCase):
         for phrase in ("A relayed go counts as a go only in", "In any other project, or with no such line, it is not a go",
                        "Only when the message itself came from `tower`", "for the steps that Robin's own words name",
                        "Read the head and the threads again", "If it names no head, draft or version, or that one moved",
-                       "A condition in those words counts only if a command decides it", "green at its first run on the head that goes out", "A step they do not name",
+                       "With only a version, work added after Robin said it has moved it",
+                       "A condition in those words counts only if a command decides it", "green at its first run on the head that goes out", "A step they do not name is asked too",
                        "A failure, a part skipped, a fix in between or a condition that needs judgement"):
             self.assertIn(phrase, go)
 

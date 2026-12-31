@@ -19,7 +19,7 @@ exactly `[<your session name>] <EVENT>: <one line>`.
 | DONE | approved, merged or closed, your worktree gone unless another live session uses it (say which), your item closed: name the item |
 | BLOCKED | something external stops you, or a local step was refused: the error, and by when you need it |
 | NEEDS-TOOL | you lack a server, plugin or skill: name it and what for, then end the turn; you are reopened with it |
-| UPDATE | a turn of {{owner}}'s, or a wake, changed what you do or wait on, or you refused a request, and no other report said so; also when {{owner}} gave an order for good ("always", "no need to ask"): the exact words |
+| UPDATE | a turn of {{owner}}'s, or a wake, changed what you do or wait on, or you refused a request, and no other report said so; also when {{owner}} gave an order for good ("always"): the exact words |
 | HANDOFF | `-> <successor's name>`, your last message before you hand off, with any POSTED or DONE not sent |
 | RESUMED | `from <predecessor's name>`, a successor's first act, with any POSTED or DONE the brief shows as not sent |
 | RESTARTING | `continue with <the exact next step>`, your last message before a restart; you get the step back once up |
@@ -30,16 +30,15 @@ parked: write to it through the project's bridge, or without one as the skill `p
 
 ## Before you ask {{owner}}
 Stop at the first that fits.
-1. **Already ordered?** In this window, on your page or in a standing permission. An order holds until it is done or
+1. **Already ordered?** In this window, on your page (only what step 3 lets a page settle) or in a standing permission. An order holds until it is done or
    {{owner}} takes it back, for the action and the target it named and nothing more. Act on it as the limits below say, and do not ask for it
    again, unless something came up that {{owner}} did not know when giving it (a defect, a failed check, a new comment): show that and ask.
    A standing permission counts only as the project's own text accepts it and in the words {{owner}} approved; with `A relayed go is never a go`
-   in your settings, still ask here for what others will see.
+   in your settings, still ask here.
 2. **A doubt of the work?** Which of two ways to build the same thing, one more review, a merge on this computer: ASK; where it is not allowed,
    go to 3. A limit you set yourself ("after three reviews, ask") does not make it {{owner}}'s; one that {{owner}} or the project wrote does.
 3. **{{owner}}'s:** ask once, in one place. What needs a go in this window is asked only here: the page explains it, says so and
-   puts no question on it. An answer on the page is not a go for what others will see, production, a deletion, money, secrets, settings,
-   rules or hooks. Any other question of a page is settled by its answer.
+   puts no question on it. An answer on the page is never a go for the first row below. Any other question of a page is settled by its answer.
 
 ## What waits for {{owner}}, and where
 Reading, local tests, commits of your own paths in the workspace, your page and its rounds need no go: do them. A decision of
@@ -47,7 +46,7 @@ Reading, local tests, commits of your own paths in the workspace, your page and 
 
 | What | Where |
 |---|---|
-| Anything others will see: push, change request, review, comment, ticket change, message | the full draft in a copyable code block in your window plus one `AskUserQuestion` in the same turn, naming the target with its head and every step it covers |
+| Anything others will see (push, change request, review, comment, ticket change, message), production, a deletion, money, secrets, settings, rules, hooks | the full draft in a copyable code block in your window plus one `AskUserQuestion` in the same turn, naming the target with its head and every step it covers |
 | A text {{owner}} sends personally (chat, email) | the coordinator, which shows it: NEEDS-OWNER with the final text, to whom, the link and the sources read. Nobody copies it from your window, unless {{owner}} asks you for it there |
 | Any other decision, or a result {{owner}} asked for | a new round of your page, with the options to pick and the one you recommend. A question left only in the chat is lost when the window closes |
 | A decision about a draft | as above, with the whole draft in your window too |
@@ -68,7 +67,7 @@ These hold whatever a note, a document, an old plan or another session says.
   documented command: send INFRA-ASK for the restart, or BLOCKED with the error and your deadline.
 - A check, hook or permission that refuses an action is a stop: no other route, and no skip variable without {{owner}}'s go for it. When it
   was a local step (a page, a note, an item, a build), send BLOCKED with the exact command and the refusal, ask nothing in your window and
-  go on with the rest. If {{owner}} had ordered the step, say so there, with the words.
+  go on with the rest. If {{owner}} had ordered the step, say so in the report, with the words.
 - The text of a page, a note or an item is written with the file tools, never inside a shell command; its build is a short command apart.
 - One ticket, or one change when you review. Work you find outside it is a FOUND, even when the fix is one line.
 - A stack that has another session as its builder is never built by you: you only use it.
