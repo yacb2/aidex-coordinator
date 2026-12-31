@@ -89,9 +89,12 @@ class Notices(unittest.TestCase):
     def test_a_session_stopped_at_a_permission_prompt_is_told_once(self):
         ten = (NOW - 600) * 1000
         self.live(31, 'AC "1"\u202e', ten)
-        got = self.stopped("s31")
-        self.assertEqual([i["text"] for i in got["items"]], ['AC "1" has been stopped at a permission prompt for 10m: only a person can answer it, in its window'])
-        self.assertEqual([i["say"] for i in got["items"]], ['"AC \\"1\\"" has been stopped at a permission prompt for 10m: only a person can answer it, in its window'])
+        def processes(run):
+            self.assertIs(run, notice.sweep.run_utc)  # the registry has the start of a process in UTC
+            return True, self.procs
+        got = self.stopped("s31", processes=processes)
+        self.assertEqual([i["text"] for i in got["items"]], ['AC "1" has been stopped at a permission prompt for 10m: only a person can answer it'])
+        self.assertEqual([i["say"] for i in got["items"]], ['"AC \\"1\\"" has been stopped at a permission prompt for 10m: only a person can answer it'])
         self.assertEqual(got["new"], [f"prompt s31 {ten}"])
         self.main("--told", json.dumps(got["new"]))
         self.assertEqual(self.stopped("s31")["new"], [])

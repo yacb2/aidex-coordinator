@@ -125,7 +125,7 @@ def stopped(ids, now):
     items, (ok, procs) = [], turns.processes(sweep.run_utc) if files else (False, {})
     for s in filter(None, (park.registered(int(f.stem), procs) for f in files)) if ok else []:
         if waits(s):  # read again: it may have gone on since
-            what = f"has been stopped at a {s['waitingFor']} for {sweep.ago(s['statusUpdatedAt'], now).removesuffix(' ago')}: only a person can answer it, in its window"
+            what = f"has been stopped at a {s['waitingFor']} for {sweep.ago(s['statusUpdatedAt'], now).removesuffix(' ago')}: only a person can answer it"
             items.append({"key": f"prompt {s.get('sessionId')} {s['statusUpdatedAt']}", "text": f"{events.clean(s['name'])} {what}", "say": f"{quoted(s['name'])} {what}"})
     return items
 

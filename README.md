@@ -57,7 +57,7 @@ A hooks module (`hooks/register.tsx`) adds two things, by the kind of session; i
   parked): the last thing said of it and when, and what is missing. That is the newest of the coordinator's line, its last report and its last words;
   `missing` comes from `set_rows`, and for a parked one from what it waits on. One whose last report is `DONE`, with nothing after it, says
   **can be closed**, or **still open** and why; a parked one that waits for nothing says so. Then the totals at the end are left out.
-  On top it says what reaches nobody by itself: a live session stopped at a permission prompt for 10 minutes, a message on the bridge that a session, live
+  On top it says what reaches nobody by itself: a live session stopped at a permission prompt or a sandbox request for 10 minutes, a message on the bridge that a session, live
   or closed, left unread for 3 minutes, and a parked session that
   did not wake in 3 tries. The coordinator is told of each once, in a turn of its own.
   A parked session whose last turn nobody of yours began, and that wrote something long there (15 lines, or a table), is listed for 24 hours with its

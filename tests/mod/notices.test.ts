@@ -23,7 +23,7 @@ test('what reaches nobody is drawn, and said to the coordinator once', async ($,
 })
 
 test('it asks for each session the pane knows, this one too, and goes when it is settled', async ($, on) => {
-  const { w, clock } = world(on, 'coordinator', { sweep: swept(session('AC-12', { status: 'parked' })), notices: { items: [mail], new: [], error: null } })
+  const { w, clock } = world(on, 'coordinator', { sweep: swept(session('AC-12', { id: 's-12', status: 'parked' })), notices: { items: [mail], new: [], error: null } })
   await start($, clock)
   await clock.advance(120_000)
   w.sweep = swept()
@@ -35,7 +35,7 @@ test('it asks for each session the pane knows, this one too, and goes when it is
   expect(asked[1]).toEqual({ 'AC-12': 'closed', coordinator: 'this session' })
   // By their ids it looks for those stopped at a prompt: two sessions may have one name.
   const ids = w.runs.filter(a => String(a[2]).endsWith('/notice.py')).map(a => JSON.parse(a[4]!))
-  expect(ids.slice(0, 2)).toEqual([['AC-12'], []])
+  expect(ids.slice(0, 2)).toEqual([['s-12'], []])
   const text = (await screen($)).text
   expect(text).not.toContain('message 7')
   expect(text).toContain('Unread messages not looked at: the bridge: down')
