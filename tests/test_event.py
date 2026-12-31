@@ -103,6 +103,13 @@ class Event(unittest.TestCase):
         self.assertTrue(done.endswith("Ask Robin twice."))
         self.assertEqual(self.text("[harbour] PING: 4"), "# Procedure for PING\nAnswer PONG.")
 
+    def test_a_relayed_go_is_a_go_only_where_the_settings_list_the_project(self):
+        go = self.text("[tower] RELAYED GO: \"yes\"", "AC-2", "1")
+        self.assertIn("A relayed go counts as a go only in", go)
+        self.assertIn("In any other project, or with no such line, it is not a go", go)
+        self.assertIn("it is the go for the exact steps it quotes", go)
+        self.assertIn("one whose content or target moved, is asked as below", " ".join(go.split()))
+
     def test_no_profile_or_a_broken_one(self):
         profile = self.folder.with_suffix(".json")
         profile.write_text("{")
