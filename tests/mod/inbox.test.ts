@@ -546,6 +546,33 @@ for (const [name, id, option, isSent] of [
   })
 }
 
+test('a key held down on one request does not answer the next one', async ($, on) => {
+  const { w, clock, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  w.files[file(B)] = raw(key, { id: B })
+  await pass(clock)
+  const { ui } = await view($, 60)
+  await pass(clock, 3000)
+  await ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(true)
+  await ui.redraw()
+  await clock.advance(1800) // the engine moves the focus to the next button, and the first repeat comes
+  await ui.press({ key: `inbox:${B}:${YES}` })
+  expect(signed(w, B)).toBe(false)
+  await clock.advance(2600)
+  await ui.press({ key: `inbox:${B}:${YES}` })
+  expect(signed(w, B)).toBe(true)
+})
+
+test('a board that is drawn anew after a quiet while, with everything in its place, takes a press at once', async ($, on) => {
+  const { w, clock, ui } = await drawnFor($, on, 3000)
+  await pass(clock, 5000)
+  await ui.redraw()
+  await clock.advance(200)
+  await ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(true)
+})
+
 test('a board that is drawn anew all the time still lets a request be answered', async ($, on) => {
   const { clock, yes } = await drawnFor($, on, 1000)
   for (let i = 0; i < 5; i++) {
@@ -564,10 +591,16 @@ test('with the switch off since, no press counts and the pane says so', async ($
   expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join()).not.toContain('git push')
 })
 
-test('a switch that cannot be read counts as off', async ($, on) => {
-  const { w, yes } = await drawnFor($, on, 3000)
+test('a switch that cannot be read counts as off, also for a key that is still held when it can', async ($, on) => {
+  const { w, clock, yes } = await drawnFor($, on, 3000)
+  const was = w.who
   w.who = 'fails'
   expect(await yes()).toBe(false)
+  w.who = was
+  await clock.advance(500)
+  expect(await yes()).toBe(false)
+  await pass(clock, 2600)
+  expect(await yes()).toBe(true)
 })
 
 test('a request that waits keeps the empty places above it, for as long as it waits', async ($, on) => {

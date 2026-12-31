@@ -79,7 +79,7 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
 - **Buttons only on what can be read.** The requests stand fixed on top, and the rest of the pane scrolls under them. One that does not
   fit there whole is only named, to be answered in its window. A press counts only 1.5 seconds
   after what is there was drawn there; that time starts anew when the pane comes back from behind another tab, from being closed or from a sleep of the
-  computer, when a screen shows it again or draws it after a pause as long, and is 2.5 seconds after a press that came too soon, so a key held down does not answer. Another button of the
+  computer, and, on a screen that is not the terminal, when it is drawn after a pause as long. A press counts only 2.5 seconds after the one before, so a key held down answers nothing more. Another button of the
   same request takes back an answer that is still on its way. A request that goes leaves its place empty for 10
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.

@@ -8,7 +8,7 @@ const PLACE_MS = 10_000 // an empty place at the end stays this long, so that a 
 const JUMP_MS = 5_000 // between two looks: the computer slept, and the files of the workers look old for a moment
 const GONE_MS = 600_000 // a file that nobody took away
 const SETTLE_MS = 1_500 // a press sooner after a drawing with other places was meant for what was there before
-const HELD_MS = 2_500 // after a press that came too soon: the first repeat of a key held down comes up to 1.8 s later on macOS
+const HELD_MS = 2_500 // after any press, that no key held down answers twice, or the next request: the first repeat of a key held down comes up to 1.8 s later on macOS
 const SIGHT_MS = 1_000 // the pane is looked for four times a second: an older look says nothing about now
 const MOST = 20
 const MOST_OF_ONE = 3
@@ -18,7 +18,7 @@ const MOST_BYTES = 64_000
 let key: Uint8Array | null = null
 let publicKey = ''
 let words = ''
-let refusedAt = 0 // the last press that did not count, whatever was drawn or hidden since
+let pressedAt = 0 // the last press, whether it counted or not and whatever was drawn or hidden since
 let signing: { id: string; option: string; isTakenBack: boolean } | null = null // the answer that is on its way
 let lookedAt = 0
 let awakeAt = 0
@@ -89,12 +89,12 @@ export async function look($: EngineInterface, folder: string, before: Asked[]):
 /** The list that was looked up, with what was pressed meanwhile: an answer is never undone. */
 export const merged = (looked: Asked[], now: Asked[]) => looked.map(a => now.find(n => n.raw === a.raw && n.end !== '') ?? a)
 
-/** Each drawing says what is in which place. The lock of a press starts anew when that changed, and also when this surface was not drawn for as
- *  long as the lock lasts: nothing tells a drawing of a screen that was away from another one. Drawings that follow each other closely keep the
- *  start, else a busy board would never let anything be answered. */
+/** Each drawing says what is in which place. The lock of a press starts anew when that changed. A terminal that was away is known by the looks at
+ *  the pane (`sighted`); of another screen nothing tells, so there it starts anew too when it was not drawn for as long as the lock lasts. Any other
+ *  drawing keeps the start, else a board that is drawn anew would refuse who has read it for long. */
 export function placed(surface: string, ids: string[], layout: string, now: number) {
   const was = places.get(surface)
-  const isKept = was?.layout === layout && now >= was.drawnAt && now - was.drawnAt < SETTLE_MS
+  const isKept = was?.layout === layout && now >= was.drawnAt && (surface === 'terminal' || now - was.drawnAt < SETTLE_MS)
   places.set(surface, { ids, layout, at: isKept ? was.at : now, drawnAt: now })
 }
 
@@ -117,16 +117,13 @@ export function sighted(isShown: boolean, now: number): boolean {
 export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
   const now = await $.clock.now()
   const place = places.get(surface)
+  const isHeld = now >= pressedAt && now - pressedAt < HELD_MS
+  pressedAt = now
   if (signing !== null) {
     if (signing.id === id && signing.option !== option) signing.isTakenBack = true
-    refusedAt = now
     return 'early'
   }
-  const isHeld = now >= refusedAt && now - refusedAt < HELD_MS
-  if (isHeld || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS) {
-    refusedAt = now // a key held down presses again and again: it never gets there
-    return 'early'
-  }
+  if (isHeld || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS) return 'early'
   const { at } = place
   const mine = { id, option, isTakenBack: false }
   signing = mine
