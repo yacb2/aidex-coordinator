@@ -180,7 +180,7 @@ class Start(unittest.TestCase):
             "A standing permission counts only as the project's own text accepts it and in the words Robin approved",
             "with `A relayed go is never a go` in your settings, still ask here. ",
             "on your page (only what step 3 lets a page settle)",
-            "| Anything others will see (push, change request, review, comment, ticket change, message), production, a deletion, money, secrets, settings, rules, hooks |",
+            "| Anything others will see (push, change request, review, comment, ticket change, message), production, a deletion with no copy, money, secrets, settings, rules, hooks |",
             "where it is not allowed, go to 3",
             "one that Robin or the project wrote does",
             "is asked only here: the page explains it, says so and puts no question on it",
@@ -188,8 +188,7 @@ class Start(unittest.TestCase):
             '"Do it if the test passes" is not a go: show the result and the draft, then ask.',
             "A decision of Robin's is never yours, however clear it looks",
             "for the steps that Robin's own words name",
-            "If it names no head, draft or version, ask here",
-            "A condition in those words counts only as the procedure that comes with the relayed go says; without it, show the result and ask here")), (tower, (
+            "If it names no head or draft, ask here. A version alone, or a condition, counts only as the procedure that comes with the relayed go says; without it, show the result and ask here")), (tower, (
             "An order Robin gave holds until it is done or Robin takes it back, for the action and the target it named and nothing more",
             "In doubt it is Robin's",
             "not \"no need to ask\" about one act",
