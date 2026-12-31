@@ -3,12 +3,12 @@ import type { Board, DayView, Held, Item, Kept, Line, LineGroup, Listed, Marks, 
 import { clean, shorten, webHref } from './text'
 
 export const EMPTY: Board = {
-  held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], leftOut: [], sweptAt: null, sweepError: null, day: null, dayError: null, status: null,
+  held: {}, marks: {}, lines: {}, stopped: [], sessions: [], known: [], detached: [], missed: [], leftOut: [], sweptAt: null, sweepError: null, day: null, dayError: null, status: null,
 }
 export const LINE_GROUPS: LineGroup[] = ['NEEDS_YOU', 'WORKING', 'WAITING_ON_OTHERS', 'IDLE', 'PARKED']
 
 /** What only this pane knows: the sweep reads all the rest again. */
-export const keptOf = ({ held, marks, lines, known }: Board): Kept => ({ held, marks, lines, known })
+export const keptOf = ({ held, marks, lines, known, stopped }: Board): Kept => ({ held, marks, lines, known, ...(stopped.length > 0 ? { stopped } : {}) })
 
 /** A board that no sweep has filled is of a new process: it starts from what the last one kept. One that a reload of the plugin left is newer. */
 export function restore(board: Board, kept: Kept | null): Board {
@@ -17,7 +17,7 @@ export function restore(board: Board, kept: Kept | null): Board {
   const marks = { ...kept.marks }
   for (const [name, own] of Object.entries(board.marks)) marks[name] = { ...marks[name], ...own }
   const held = Object.entries(kept.held).filter(([, h]) => h.at > (marks[h.name]?.[classOf(h.kind)] ?? -1))
-  return { ...board, held: { ...Object.fromEntries(held), ...board.held }, marks, lines: { ...kept.lines, ...board.lines }, known: kept.known }
+  return { ...board, held: { ...Object.fromEntries(held), ...board.held }, marks, lines: { ...kept.lines, ...board.lines }, known: kept.known, stopped: [...(kept.stopped ?? []), ...board.stopped] }
 }
 
 const said = (text: unknown) => clean(typeof text === 'string' ? shorten(text) : text)
@@ -145,7 +145,22 @@ export function applyReport(board: Board, text: string, events: Record<string, s
   return out
 }
 
-export function applySweep(board: Board, answer: unknown, now: number): Board {
+export const STOP_MS = 5_000 // a No is heard there within a second: a sweep that began sooner may still show the dialog
+
+/** The owner said No in the pane, and the turn of that session stops with nothing said. The answer to a question stops nothing. */
+export function applyNo(board: Board, raw: string, now: number): Board {
+  const { session, name, tool, input } = JSON.parse(raw) as { session: string; name: string; tool: string; input: Record<string, unknown> }
+  if (tool === 'AskUserQuestion') return board
+  const first = Object.values(input).find(v => typeof v === 'string')
+  const what = said(first === undefined ? tool : `${tool}: ${first}`)
+  return { ...board, stopped: [...board.stopped.filter(s => s.id !== session), { name, id: session, what, at: now, isSeen: false }] }
+}
+
+/** Whether it still stands where the No left it: a turn that came after leaves words, a report or a park, or is under way. */
+const isAtRest = (s: Listed, at: number) =>
+  s.status !== 'busy' && s.status !== 'waiting' && !isParked(s) && Math.max(s.ownerAt ?? 0, s.textAt ?? 0, s.report?.at ?? 0) <= at
+
+export function applySweep(board: Board, answer: unknown, now: number, startedAt = now): Board {
   const sweep = answer as { error?: unknown; sessions?: unknown; detached?: unknown; unreadable?: unknown; leftOut?: unknown } | null
   if (!Array.isArray(sweep?.sessions)) return { ...board, sweepError: clean(sweep?.error) || 'no answer' }
   const sessions = sweep.sessions as Listed[]
@@ -161,6 +176,12 @@ export function applySweep(board: Board, answer: unknown, now: number): Board {
     known: [...new Set([...board.known, ...sessions.map(s => s.name)])].filter(name => !isWhole || !ended.includes(name)),
     detached: Array.isArray(sweep.detached) ? (sweep.detached as string[]) : [],
     missed: Array.isArray(sweep.unreadable) ? (sweep.unreadable as number[]) : [],
+    stopped: board.stopped.flatMap(stop => {
+      if (startedAt < stop.at + STOP_MS) return [stop]
+      const s = sessions.find(s => s.id === stop.id)
+      if (s === undefined) return isWhole ? [] : [stop]
+      return isAtRest(s, stop.at) ? [{ ...stop, name: s.name, isSeen: true }] : []
+    }),
     sweptAt: now,
     sweepError: null,
   }
@@ -307,6 +328,7 @@ export function applyRows(board: Board, rows: unknown, now: number): { board: Bo
     const isUnopened = old?.openedAt === null || Object.values(out.held).some(h => h.name === name && h.openedAt === null)
     const next: Line = { group: group as LineGroup, text: clean(line), ...(clean(missing) !== '' ? { missing: clean(missing) } : {}), at: now, ...(isUnopened ? { openedAt: null } : {}) }
     out = { ...out, lines: group === null ? lines : { ...lines, [name]: next } }
+    if (group !== 'NEEDS_YOU') out = { ...out, stopped: out.stopped.filter(s => s.name !== name) }
     out = settle(out, name, group === 'NEEDS_YOU' ? ['maybe'] : ['maybe', 'question', 'note', 'block'], now)
   }
   const listed = new Set(board.sessions.map(s => s.name))
@@ -494,6 +516,8 @@ export function view(whole: Board, now: number): View {
     const before = needs.length
     const of = { name: s.name, id: idOf(s.name, s.id ?? ''), kind: 'decision' as const }
     if (s.status === 'waiting') needs.push({ ...of, at: s.updatedAt, text: '', badge: clean(s.waitingFor) || 'waiting' })
+    const stop = board.stopped.find(stop => stop.isSeen && stop.id === s.id)
+    if (stop !== undefined) needs.push({ ...of, at: stop.at, text: `Waits for an order. Not run: ${stop.what}`, badge: 'stopped by your No' })
     if (isParked(s) && s.error) needs.push({ ...of, at: s.updatedAt, label: 'Park error', text: clean(s.error) })
     for (const a of s.asks.filter(a => a.group === 'maybe')) {
       const at = a.at ?? 0

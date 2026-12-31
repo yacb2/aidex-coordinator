@@ -5,7 +5,7 @@ import type { Engine } from 'claude-code/testing'
 import { begin, look, publicKeyOf } from '../../hooks/inbox/coordinator'
 import { isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
 import type { Request } from '../../hooks/inbox/request'
-import { EVENTS, PANE, report, screen, start, world } from './world'
+import { EVENTS, NOW, PANE, report, screen, session, start, swept, world } from './world'
 
 const F = '/cfg/inbox'
 const ID = 'a'.repeat(32)
@@ -618,6 +618,119 @@ test('after a sleep of an hour nothing that still waits is taken away', async ()
   at = now // its worker writes it again
   expect(await look($, F, first)).toBe(first)
   expect(removed).toEqual([])
+})
+
+/** The owner says No in the pane to a request of AC-12, whose session the sweep lists as `more` says from then on. */
+async function saidNo($: Engine, on: On, more: Record<string, unknown> = {}, request: Partial<Request> = {}, option = 'No') {
+  const out = await coordinator($, on)
+  const lists = (now: Record<string, unknown>) => void (out.w.sweep = swept(session('AC-12', { id: SESSION, ...now })))
+  lists({ status: 'waiting', waitingFor: 'permission' })
+  out.w.files[file()] = raw(out.key, request)
+  await pass(out.clock)
+  const { ui } = await screen($)
+  await pass(out.clock, 2000)
+  await ui.press({ key: `inbox:${ID}:${option}` })
+  expect(JSON.parse(out.w.files[`${F}/answers/${ID}.json`]!).answer).toBe(option)
+  delete out.w.files[file()]
+  lists(more)
+  return { ...out, lists, at: out.clock.now() }
+}
+const STOPPED = 'STOPPED BY YOUR NO'
+
+test('a No from the pane leaves a row that waits for an order, until the session works again', async ($, on) => {
+  const { clock, lists } = await saidNo($, on)
+  await pass(clock, 12_000)
+  let { text } = await screen($)
+  expect(text).toContain(STOPPED)
+  expect(text).toContain('Waits for an order. Not run: Bash: git push')
+  await pass(clock, 20 * 60_000)
+  expect((await screen($)).text).toContain(STOPPED)
+  lists({ status: 'busy' })
+  await pass(clock, 31_000)
+  expect((await screen($)).text).not.toContain(STOPPED)
+  lists({})
+  await pass(clock, 31_000)
+  expect((await screen($)).text).not.toContain(STOPPED)
+})
+
+for (const [name, now] of [
+  ['the owner wrote there', (at: number) => ({ ownerAt: at + 20_000 })],
+  ['it said something since, in a turn that no sweep saw', (at: number) => ({ textAt: at + 20_000 })],
+  ['it reported since', (at: number) => ({ report: { event: 'DONE', body: 'x', at: at + 20_000 } })],
+  ['it parked', () => ({ status: 'parked' })],
+] as const) {
+  test(`the row of a No goes when ${name}`, async ($, on) => {
+    const { clock, lists, at } = await saidNo($, on)
+    await pass(clock, 12_000)
+    expect((await screen($)).text).toContain(STOPPED)
+    lists(now(at))
+    await pass(clock, 31_000)
+    expect((await screen($)).text).not.toContain(STOPPED)
+  })
+}
+
+test('the row of a No goes with its session, but not because a sweep could not read it', async ($, on) => {
+  const { w, clock } = await saidNo($, on)
+  await pass(clock, 12_000)
+  w.sweep = { ...swept(), unreadable: [7] } as never
+  await pass(clock, 31_000)
+  w.sweep = swept(session('AC-12', { id: SESSION }))
+  await pass(clock, 31_000)
+  expect((await screen($)).text).toContain(STOPPED)
+  w.sweep = swept()
+  await pass(clock, 31_000)
+  w.sweep = swept(session('AC-12', { id: SESSION }))
+  await pass(clock, 31_000)
+  expect((await screen($)).text).not.toContain(STOPPED)
+})
+
+test('a No that did not stop the session leaves no row', async ($, on) => {
+  const { clock, lists } = await saidNo($, on, { status: 'busy' })
+  await pass(clock, 12_000)
+  lists({})
+  await pass(clock, 31_000)
+  expect((await screen($)).text).not.toContain(STOPPED)
+})
+
+test('a sweep that began before the No was heard there takes nothing away', async ($, on) => {
+  const { clock, lists } = await saidNo($, on, { status: 'waiting' })
+  await $.command.run({ name: 'waiting', args: 'refresh' } as never)
+  await pass(clock, 1000)
+  lists({})
+  await pass(clock, 12_000)
+  expect((await screen($)).text).toContain(STOPPED)
+})
+
+test('the option No of a question leaves no row: its turn goes on', async ($, on) => {
+  const { clock } = await saidNo($, on, {}, { tool: 'AskUserQuestion', input: { questions: [{ question: 'Go?', header: 'Go', multiSelect: false, options: [{ label: 'Go on', description: '' }, { label: 'No', description: '' }] }] } })
+  await pass(clock, 12_000)
+  expect((await screen($)).text).not.toContain(STOPPED)
+})
+
+test('the coordinator settles the row of a No with a line of its own', async ($, on) => {
+  const { clock } = await saidNo($, on)
+  await pass(clock, 12_000)
+  expect((await screen($)).text).toContain(STOPPED)
+  await $.tool.call({ tool: 'mcp__aidex-coordinator__set_rows', rows: [{ session: 'AC-12', group: 'IDLE', line: 'left for tomorrow' }] } as never)
+  expect((await screen($)).text).not.toContain(STOPPED)
+})
+
+test('the row of a No is kept with the conversation, for a restart of the coordinator', async ($, on) => {
+  const { w, clock } = await saidNo($, on)
+  await pass(clock, 12_000)
+  const kept = (w.keeps.at(-1)!.value as { value: { stopped?: unknown[] } }).value
+  expect(kept.stopped).toEqual([{ name: 'AC-12', id: SESSION, what: 'Bash: git push', at: expect.any(Number), isSeen: true }])
+})
+
+test('after a restart the row of a No is there again', async ($, on) => {
+  const stopped = [{ name: 'AC-12', id: SESSION, what: 'Bash: git push', at: NOW - 3_600_000, isSeen: true }]
+  const { clock } = world(on, 'coordinator', {
+    who: who('coordinator'), kept: { held: {}, marks: {}, lines: {}, known: ['AC-12'], stopped },
+    sweep: swept(session('AC-12', { id: SESSION, textAt: NOW - 3_700_000 })),
+  })
+  await start($, clock)
+  await pass(clock, 2000)
+  expect((await screen($)).text).toContain(STOPPED)
 })
 
 test('a worker that is not connected has no buttons', async ($, on) => {

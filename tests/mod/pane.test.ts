@@ -517,7 +517,7 @@ test('a button that reached the drawing with another scheme opens nothing', asyn
   on('state.get', () => ({
     value: {
       value: {
-        shape: 'board-6',
+        shape: 'board-7',
         value: {
           held: {}, marks: {}, lines: {}, sessions: [], known: [], detached: [], missed: [], leftOut: [], sweptAt: null, sweepError: null, dayError: null, status: null,
           day: { isApp: true, items: [item], waiting: 0, unread: 0, lines: [], unavailable: [], at: null, notice: null },

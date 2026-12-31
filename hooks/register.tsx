@@ -4,9 +4,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { answer, begin, forget, look, merged, placed, publicKeyOf, show as showKey, shownWords, sighted } from './inbox/coordinator'
-import { draw } from './inbox/request'
+import { NO, draw } from './inbox/request'
 import { allowed, begun, checked, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
-import { DAY_STALE_MS, EMPTY, LINE_GROUPS, age, applyDay, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
+import { DAY_STALE_MS, EMPTY, LINE_GROUPS, STOP_MS, age, applyDay, applyNo, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Going, Kind, Progress, Section } from './pane/board'
 import { clean, linkLabel, webHref, wrapItems } from './pane/text'
 import { PARK_WAKE, SUCCESSOR_KICKOFF, ownName, reportPattern, summary } from './report'
@@ -45,7 +45,7 @@ const OWNER_ORIGINS = ['composer', 'bridge']
 const POINTER = /^([^\n]+)\nYour first prompt is in this file: (\/[^\n]+)\/([0-9a-f]{32}\.md)\n/
 const TOOL = 'mcp__aidex-coordinator__'
 
-const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-6' })
+const board = atom({ plugin: 'aidex-coordinator', key: 'board' } as const, EMPTY, { shape: 'board-7' })
 // Comes back with the conversation; the board ends with the process.
 const kept = atom({ plugin: 'aidex-coordinator', key: 'kept' } as const, null as Kept | null, { shape: 'kept-1' })
 
@@ -241,11 +241,12 @@ async function redraw($: EngineInterface) {
 
 // A tick while the same run is under way is skipped; a refresh that somebody asked for follows it.
 async function readSessions($: EngineInterface) {
+  const startedAt = await $.clock.now()
   const answer = await panel($, ['data', 'sessions'], 60_000)
   const now = await $.clock.now()
   // A resume inside the process empties the board and asks nobody who the session is.
   const before = await read($, kept)
-  await update($, board, (b: Board) => applySweep(restore(b, before), answer.sweep ?? answer, now))
+  await update($, board, (b: Board) => applySweep(restore(b, before), answer.sweep ?? answer, now, startedAt))
   await redraw($)
   void apart($, tick('attend', () => attend($)))
 }
@@ -976,6 +977,10 @@ export const register: Register = on => {
       else {
         const at = await $.clock.now()
         await update($, requests, all => all.map(a => (a.raw === r.raw ? { ...a, end: `Sent: ${option}`, endedAt: at } : a)))
+        if (option !== NO) return
+        await update($, board, (b: Board) => applyNo(b, r.raw, at))
+        await remember($)
+        $.clock.after(STOP_MS + 1_000, () => void apart($, refreshSessions($)))
       }
     }
     const hasTitle = inbox.length + unplaced.length > 0

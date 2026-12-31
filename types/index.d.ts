@@ -64,6 +64,9 @@ export type Held = {
   isBeside?: boolean
 }
 
+/** A session whose turn a No from the pane stopped, and `what` did not run. `isSeen`: a sweep since then found it at rest. */
+export type Stopped = { name: string; id: string; what: string; at: number; isSeen: boolean }
+
 /** Up to when what a session asked is settled, by class. */
 export type Marks = { question?: number; note?: number; block?: number; maybe?: number }
 
@@ -94,6 +97,7 @@ export type Board = {
   held: Record<string, Held>
   marks: Record<string, Marks>
   lines: Record<string, Line>
+  stopped: Stopped[]
   sessions: Listed[]
   /** Every name that a sweep listed: one that never was may work outside the project roots. */
   known: string[]
@@ -109,7 +113,7 @@ export type Board = {
 }
 
 /** The part of the board that outlives the process of the coordinator. */
-export type Kept = Pick<Board, 'held' | 'marks' | 'lines' | 'known'>
+export type Kept = Pick<Board, 'held' | 'marks' | 'lines' | 'known'> & { stopped?: Stopped[] }
 
 declare module 'claude-code' {
   interface PluginState {

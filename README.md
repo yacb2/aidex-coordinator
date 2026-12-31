@@ -98,7 +98,9 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   the pane behind another tab in the terminal, it takes no press from another screen either.
 - **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, a tool of an MCP server with a
   field whose name has other signs than letters, digits, `_`, `.` and `-`, or has "hook" in it, and more than three requests of one session. A hook of yours that denies or blocks has the last word.
-- **A No stops the turn of the worker**, as in its window: no step after it runs until somebody writes to that session.
+- **A No stops the turn of the worker**, as in its window: no step after it runs until somebody writes to that session. The pane
+  then keeps a row for it, `STOPPED BY YOUR NO`, with what did not run, from the next look at the sessions until it works again, parks or ends, or the
+  coordinator sets another line for it. The answer "No" to a question stops nothing, so it leaves no row.
 - **When anything fails, the dialog stays in the worker's window**, never a Yes.
 - **What it does not stop:** a worker that changes its own settings or the code of the plugin, a program that types in the owner's terminal, and a text that
   deceives the owner.
