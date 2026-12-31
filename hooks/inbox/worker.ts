@@ -4,6 +4,9 @@ import { NO, YES, isSigned, isTaken, newId, newKey, publicOf, questionOf, rawOf,
 
 const POLL_S = '0.4'
 const BEATS = 5 // polls between two signs that this session still waits
+const MOST_WHY = 400
+const MOST_REASONS = 20
+const UNKNOWN = 'not known, look at the dialog in its window'
 const NONE = 'None of these'
 const QUESTION =
   'To answer this session from the coordinator: which five words are after "This coordinator:", the first line of the pane in the coordinator\'s window? Scroll it to its top and look only at that line. One letter that differs means none of these.'
@@ -19,7 +22,7 @@ const waits = new Set<Wait>()
 let left: string[] = [] // files of a wait that was cut: nothing can be removed then
 
 type Asked = { session_id: string; cwd: string; tool_name: string; tool_input: unknown; agent_id?: string; agent_type?: string }
-type Decision = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string }
+type Decision = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string; interrupt: true }
 
 async function publicKey($: EngineInterface, folder: string): Promise<string> {
   const text = (await $.fs.read(`${folder}/public`).catch(() => '')).trim()
@@ -44,7 +47,7 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
   if (trusted !== shown) isPairDue = true
   const key = trusted
   const id = newId()
-  const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', folder: e.cwd, key, tool: e.tool_name, input })
+  const raw = rawOf({ id, session: e.session_id, name, agent: e.agent_id ? e.agent_type || 'yes' : '', why: whyOf(e), folder: e.cwd, key, tool: e.tool_name, input })
   const ask = `${folder}/asks/${id}.json`
   const answer = `${folder}/answers/${id}.json`
   try {
@@ -72,6 +75,20 @@ export async function waitForAnswer($: EngineInterface, e: Asked, name: string, 
   }
 }
 
+/** Why a hook wants the owner to be asked about a call; empty when it is the engine that asks. The engine tells it before it opens the dialog. */
+const reasons = new Map<string, string>()
+const callOf = (tool: string, agent: string, input: unknown) => JSON.stringify([agent, tool, input])
+export function checked(tool: string, agent: string, input: unknown, out: { decision: string; reason?: string; hook?: string; plugin?: string }) {
+  const call = callOf(tool, agent, input)
+  reasons.delete(call) // the last check of a call is the one that its dialog comes from
+  if (out.decision !== 'ask') return
+  const reason = out.reason || 'it gave no reason'
+  const why = out.plugin ? `plugin ${out.plugin}: ${reason}` : out.hook ? reason : ''
+  reasons.set(call, why.length > MOST_WHY ? `${why.slice(0, MOST_WHY)} [cut]` : why)
+  if (reasons.size > MOST_REASONS) reasons.delete(reasons.keys().next().value!)
+}
+const whyOf = (e: Asked) => reasons.get(callOf(e.tool_name, e.agent_id ?? '', e.tool_input)) ?? UNKNOWN
+
 /** This call was allowed, so its dialog is over, whoever allowed it. */
 export function allowed(tool: string, agent: string, e: Record<string, unknown>) {
   for (const w of waits) {
@@ -86,6 +103,7 @@ export function allowed(tool: string, agent: string, e: Record<string, unknown>)
 /** The turn is over, and with it every dialog of it. */
 export async function endWaits($: EngineInterface, agent: string) {
   for (const w of waits) if (w.agent === agent) w.isOver = true
+  for (const call of reasons.keys()) if (JSON.parse(call)[0] === agent) reasons.delete(call)
   const files = left
   left = []
   for (const file of files) await $.fs.remove(file).catch(() => {})
@@ -95,7 +113,8 @@ function decided(tool: string, input: Record<string, unknown>, answer: string): 
   const q = questionOf(tool, input)
   if (q) return q.options.some(o => o.label === answer) ? { behavior: 'allow', updatedInput: { questions: input.questions, answers: { [q.question]: answer } } } : null
   if (answer === YES) return { behavior: 'allow' }
-  return answer === NO ? { behavior: 'deny', message: 'The owner said No in the coordinator.' } : null
+  // As a No in its window: the turn stops, so nothing that was to come after this call goes on by itself.
+  return answer === NO ? { behavior: 'deny', message: 'The owner said No in the coordinator.', interrupt: true } : null
 }
 
 /** After a turn that needed the owner, in this window: which words the coordinator's pane shows, among others that no pane shows. */

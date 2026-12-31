@@ -12,7 +12,7 @@ const ID = 'a'.repeat(32)
 const SESSION = '11111111-2222-4333-8444-555555555555'
 const who = (kind: string) => ({ kind, name: kind === 'coordinator' ? 'coordinator' : 'shop#40', coordinator: 'coordinator', events: EVENTS, todo: false, tags: '', inbox: F })
 const raw = (key: string, more: Partial<Request> = {}) =>
-  rawOf({ id: ID, session: SESSION, name: 'AC-12', agent: '', folder: '/w', key, tool: 'Bash', input: { command: 'git push' }, ...more })
+  rawOf({ id: ID, session: SESSION, name: 'AC-12', agent: '', why: '', folder: '/w', key, tool: 'Bash', input: { command: 'git push' }, ...more })
 const file = (id = ID) => `${F}/asks/${id}.json`
 
 type Clock = { now: () => number; advance: (ms: number) => Promise<void>; settle: () => Promise<void> }
@@ -709,8 +709,8 @@ async function settled(c: Awaited<ReturnType<typeof connected>>, $: Engine, answ
 const questions = [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }]
 const question = { tool_name: 'AskUserQuestion', tool_input: { questions } }
 
-test('a No denies', async ($, on) => {
-  expect((await settled(await connected($, on), $, 'No')).decision!.behavior).toBe('deny')
+test('a No denies, and stops the turn as a No in its window does', async ($, on) => {
+  expect((await settled(await connected($, on), $, 'No')).decision).toMatchObject({ behavior: 'deny', interrupt: true })
 })
 
 test('the option of a question is its answer', async ($, on) => {
@@ -743,6 +743,73 @@ test('a Yes in its own window ends the wait: the tool runs, and nothing is asked
   await endTurn($, clock)
   await pass(clock)
   expect(asksNow(w)).toEqual([])
+})
+
+test('the request says why a hook asks, for that very call, and says so when it is not known', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const check = (command: string, verdict: unknown, more = {}) => {
+    w.verdict = verdict
+    return $.tool.check({ tool: 'Bash', input: { command }, tool_use_id: 't1', ...more } as never)
+  }
+  const why = async (command: string, more = {}) => {
+    const before = w.writes.length
+    void dialog($, { tool_input: { command }, ...more })
+    await pass(clock)
+    return JSON.parse(w.writes.slice(before).find(x => x.path.startsWith(`${F}/asks/`) && x.text.includes(command))!.text).why
+  }
+  const guard = { decision: 'ask', reason: 'prod guard: a deploy', hook: 'PreToolUse' }
+  const engine = { decision: 'ask', reason: 'touch needs approval' }
+  expect(await check('one', guard)).toEqual(guard)
+  expect(await why('two')).toContain('not known')
+  expect(await why('one')).toBe('prod guard: a deploy')
+  await check('one', engine) // the same command later, and no hook asks now
+  expect(await why('one')).toBe('')
+})
+
+test('a hook that asks with no reason, another plugin, and a long reason', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const why = async (command: string, verdict: unknown, more = {}, asked = {}) => {
+    w.verdict = verdict
+    await $.tool.check({ tool: 'Bash', input: { command }, ...more } as never)
+    void dialog($, { tool_input: { command }, ...asked })
+    await pass(clock)
+    return JSON.parse(w.writes.find(x => x.path.startsWith(`${F}/asks/`) && x.text.includes(command))!.text).why
+  }
+  const id = { tool_use_id: 't1' }
+  expect(await why('silent', { decision: 'ask', hook: 'PreToolUse' }, id)).toBe('it gave no reason')
+  expect(await why('other', { decision: 'ask', plugin: 'acme', reason: 'mine' }, { ...id, agentId: 'a1' }, { agent_id: 'a1' })).toBe('plugin acme: mine')
+  expect(await why('long', { decision: 'ask', reason: 'x'.repeat(2000), hook: 'PreToolUse' }, id)).toBe('x'.repeat(400) + ' [cut]')
+})
+
+test('a question that no check was heard for says so too, and the end of a subagent keeps the reasons of the others', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const of = (word: string) => asksNow(w).map(p => JSON.parse(w.files[p]!)).find(r => JSON.stringify(r.input).includes(word)).why
+  void dialog($, { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which?', header: 'H', multiSelect: false, options: [{ label: 'A', description: '' }, { label: 'B', description: '' }] }] } })
+  await pass(clock)
+  expect(of('Which?')).toContain('not known')
+  w.verdict = { decision: 'ask', reason: 'prod guard', hook: 'PreToolUse' }
+  await $.tool.check({ tool: 'Bash', input: { command: 'mine' }, tool_use_id: 't1' } as never)
+  await $.turn.complete({ answer: 'Done.', isAborted: false, agentId: 'a1' } as never)
+  await pass(clock)
+  void dialog($, { tool_input: { command: 'mine' } })
+  await pass(clock)
+  expect(of('mine')).toBe('prod guard')
+})
+
+test('a reason ends with its turn, and a query of another plugin leaves none', async ($, on) => {
+  const { w, clock } = await connected($, on)
+  const guard = { decision: 'ask', reason: 'prod guard', hook: 'PreToolUse' }
+  w.verdict = guard
+  await $.tool.check({ tool: 'Bash', input: { command: 'asked' } } as never) // no call behind it
+  void dialog($, { tool_input: { command: 'asked' } })
+  await pass(clock)
+  expect(JSON.parse(w.files[asksNow(w)[0]!]!).why).toContain('not known')
+  await $.tool.check({ tool: 'Bash', input: { command: 'later' }, tool_use_id: 't2' } as never)
+  await endTurn($, clock)
+  await pass(clock)
+  void dialog($, { tool_input: { command: 'later' } })
+  await pass(clock)
+  expect(asksNow(w).map(p => JSON.parse(w.files[p]!)).find(r => r.input.command === 'later').why).toContain('not known')
 })
 
 test('a hook beneath that denies has the last word, and nothing is asked in the pane', async ($, on) => {

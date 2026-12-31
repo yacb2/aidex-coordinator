@@ -61,6 +61,8 @@ export type World = {
   jump: number
   redraws: number
   beneath: unknown
+  /** What the engine and the hooks beneath the mod decide of a call. */
+  verdict: unknown
   /** The questions opened in this window, and the answer to each: its text, or a choice among the options. */
   asked: { question: string; options: string[] }[]
   picks: (options: string[]) => string
@@ -91,7 +93,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     whoWaits: 0, sweep: swept(), day: ownDay(), status: { rows: [] }, sweepWaits: 0,
     address: to => ({ to, coordinator: to.startsWith('coordinator') }),
     todo: () => ({ closed: [] }), delivered: true, windowFails: '', attendFails: {}, whoFailures: 0, notices: { items: [], new: [], error: null }, prompts: [], dropsPrompts: false, dropsOwner: false, tagsWaits: 0, kept: null, keeps: [], keepFails: false, keptWaits: [],
-    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, listWaits: [], isBehind: false, jump: 0, redraws: 0, beneath: {}, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
+    box: '', writes: [], writesFail: false, files: {}, times: {}, writeWaits: 0, listWaits: [], isBehind: false, jump: 0, redraws: 0, beneath: {}, verdict: { decision: 'ask' }, asked: [], picks: o => o[0]!, runs: [], inits: [], sends: [], opens: [], commands: [], tools: [], logs: [], toasts: [],
     ...more,
   }
   // A jump moves the time of day only: no timer comes due by it.
@@ -167,6 +169,7 @@ export function world(on: On, kind: string, more: Partial<World> = {}) {
     return { result: { questions, answers: { [question]: w.picks(options) } } } as never
   })
   on('tool.run', { tool: 'Bash' }, () => ({ result: '' }) as never)
+  on('tool.check', { tool: 'Bash' }, () => w.verdict as never)
   on('classic.PermissionRequest', () => w.beneath as never)
   on('fs.list', async (_, e) => {
     const waits = w.listWaits.shift() ?? 0
