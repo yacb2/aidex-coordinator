@@ -591,6 +591,28 @@ test('with the switch off since, no press counts and the pane says so', async ($
   expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join()).not.toContain('git push')
 })
 
+test('a switch that went off and on again starts the lock anew', async ($, on) => {
+  const { w, clock, ui } = await drawnFor($, on, 3000)
+  const isThere = async () => (await ui.findAll({ type: 'Button' })).some(b => b.key === `inbox:${ID}:${YES}`)
+  const was = w.who
+  w.who = { ...who('coordinator'), inbox: '' }
+  await pass(clock, 31_000)
+  await ui.redraw()
+  expect(await isThere()).toBe(false)
+  w.who = was
+  w.files[file()] = w.files[file()]!
+  for (let i = 0; i < 400 && !(await isThere()); i++) {
+    await clock.advance(100)
+    if (i % 10 === 9) await ui.redraw()
+  }
+  expect(await isThere()).toBe(true)
+  await ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(false)
+  await clock.advance(2600)
+  await ui.press({ key: `inbox:${ID}:${YES}` })
+  expect(signed(w, ID)).toBe(true)
+})
+
 test('a switch that cannot be read counts as off, also for a key that is still held when it can', async ($, on) => {
   const { w, clock, yes } = await drawnFor($, on, 3000)
   const was = w.who

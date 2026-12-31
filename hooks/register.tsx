@@ -439,6 +439,7 @@ async function claimInbox($: EngineInterface, folder: string) {
   if (self.kind !== 'coordinator' || known === null) return
   if (Boolean(self.inbox) !== Boolean(known.inbox)) {
     known = { ...known, inbox: self.inbox } // the switch was moved since this session began
+    forget() // while it was off nothing was drawn there
     if (!self.inbox) await update($, requests, () => [])
     $.ui.invalidate('ui.render')
   }
