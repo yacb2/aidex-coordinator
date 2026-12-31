@@ -128,7 +128,7 @@ test('a press counts only some time after what is drawn was drawn there', async 
   await press($, clock, ID, 1000)
   expect(signed(w, ID)).toBe(false)
   expect(w.toasts.join()).toContain('press again')
-  await press($, clock, ID, 1600)
+  await press($, clock, ID, 2600)
   expect(signed(w, ID)).toBe(true)
 })
 
@@ -323,7 +323,7 @@ test('places that are over make room for the requests that had none', async ($, 
   expect(then.buttons).toHaveLength(4)
   await then.ui.press({ key: `inbox:${ids[3]}:${YES}` })
   expect(signed(w, ids[3]!)).toBe(false)
-  await pass(clock, 1600)
+  await pass(clock, 2600)
   await then.ui.press({ key: `inbox:${ids[3]}:${YES}` })
   expect(signed(w, ids[3]!)).toBe(true)
 })
@@ -359,7 +359,7 @@ test('a pane that was closed and opened again starts the lock anew', async ($, o
   const again = await view($, 40)
   await again.ui.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(false)
-  await pass(clock, 1600)
+  await pass(clock, 2600)
   await again.ui.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(true)
 })
@@ -378,7 +378,7 @@ test('a pane that was behind another one is drawn anew, and starts the lock anew
   const again = await view($, 40)
   await again.ui.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(false)
-  await pass(clock, 1600)
+  await pass(clock, 2600)
   await again.ui.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(true)
 })
@@ -407,7 +407,7 @@ test('a pane that was behind another one for a moment starts the lock anew', asy
   w.isBehind = false
   await clock.advance(300)
   expect(await yes()).toBe(false)
-  await pass(clock, 1600)
+  await pass(clock, 2600)
   expect(await yes()).toBe(true)
 })
 
@@ -421,7 +421,7 @@ test('a folder that does not answer hides no change of tab', async ($, on) => {
   w.isBehind = false
   await pass(clock, 300)
   expect(await yes()).toBe(false)
-  await pass(clock, 1600)
+  await pass(clock, 2600)
   expect(await yes()).toBe(true)
 })
 
@@ -443,7 +443,7 @@ test('a second screen that went and came back starts the lock anew, with the fir
   const back = await desktop()
   await back.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(false)
-  await pass(clock, 1600)
+  await pass(clock, 2600)
   await back.press({ key: `inbox:${ID}:${YES}` })
   expect(signed(w, ID)).toBe(true)
 })
@@ -456,7 +456,7 @@ for (const [name, jump] of [['a computer that slept right after a drawing', 3_60
     expect(await yes()).toBe(false)
     await clock.advance(300) // the first look since
     expect(await yes()).toBe(false)
-    await pass(clock, 1600)
+    await pass(clock, 2600)
     expect(await yes()).toBe(true)
   })
 }
@@ -471,9 +471,44 @@ test('a key held down never answers, and one press after it does', async ($, on)
     expect(await yes(B)).toBe(false)
     await clock.advance(100)
   }
-  await pass(clock, 1600)
+  await pass(clock, 2600)
   expect(await yes(B)).toBe(true)
 })
+
+test('a key whose first repeat comes late does not answer either', async ($, on) => {
+  const { clock, key, w, yes } = await drawnFor($, on, 2000)
+  w.files[file(B)] = raw(key, { id: B })
+  await pass(clock, 1100)
+  expect(await yes(B)).toBe(false)
+  await pass(clock, 1800) // the longest delay that macOS offers
+  expect(await yes(B)).toBe(false)
+  await pass(clock, 2600)
+  expect(await yes(B)).toBe(true)
+})
+
+for (const [name, id, option, isSent] of [
+  ['a No takes back a Yes that is not sent yet', ID, 'No', false],
+  ['the same button pressed twice sends one answer', ID, YES, true],
+  ['a press on another request takes nothing back', B, YES, true],
+] as const) {
+  test(name, async ($, on) => {
+    const { w, clock, key } = await coordinator($, on)
+    w.files[file()] = raw(key)
+    w.files[file(B)] = raw(key, { id: B })
+    await pass(clock)
+    const { ui } = await view($, 60)
+    await pass(clock, 2000)
+    w.whoWaits = 1000 // the switch is read first
+    void ui.press({ key: `inbox:${ID}:${YES}` })
+    await pass(clock, 300)
+    void ui.press({ key: `inbox:${id}:${option}` })
+    await pass(clock, 1000)
+    await pass(clock, 1000)
+    for (let i = 0; i < 400; i++) await clock.settle()
+    expect(signed(w, ID)).toBe(isSent)
+    expect(signed(w, B)).toBe(false)
+  })
+}
 
 test('a board that is drawn anew all the time still lets a request be answered', async ($, on) => {
   const { clock, yes } = await drawnFor($, on, 1000)
@@ -642,13 +677,29 @@ test('a No from the pane leaves a row that waits for an order, until the session
   await pass(clock, 12_000)
   let { text } = await screen($)
   expect(text).toContain(STOPPED)
-  expect(text).toContain('Waits for an order. Not run: Bash: git push')
+  expect(text).toContain('Waits for an order. You said No to: Bash: git push')
   await pass(clock, 20 * 60_000)
   expect((await screen($)).text).toContain(STOPPED)
   lists({ status: 'busy' })
   await pass(clock, 31_000)
   expect((await screen($)).text).not.toContain(STOPPED)
   lists({})
+  await pass(clock, 31_000)
+  expect((await screen($)).text).not.toContain(STOPPED)
+})
+
+test('the row of a No names the command, whatever field comes first', async ($, on) => {
+  const { clock } = await saidNo($, on, {}, { input: { description: 'List files', command: 'git push' } })
+  await pass(clock, 12_000)
+  expect((await screen($)).text).toContain('Bash: git push')
+})
+
+test('the row of a No goes when a turn came and went between two sweeps with no words', async ($, on) => {
+  const { clock, lists, at } = await saidNo($, on, { updatedAt: NOW })
+  await pass(clock, 12_000)
+  await pass(clock, 31_000)
+  expect((await screen($)).text).toContain(STOPPED)
+  lists({ updatedAt: at + 40_000 })
   await pass(clock, 31_000)
   expect((await screen($)).text).not.toContain(STOPPED)
 })
@@ -694,7 +745,7 @@ test('a No that did not stop the session leaves no row', async ($, on) => {
 
 test('a sweep that began before the No was heard there takes nothing away', async ($, on) => {
   const { clock, lists } = await saidNo($, on, { status: 'waiting' })
-  await $.command.run({ name: 'waiting', args: 'refresh' } as never)
+  await $.command.run({ command: 'waiting', args: 'refresh', origin: { kind: 'composer' }, presentation: 'transcript' } as never)
   await pass(clock, 1000)
   lists({})
   await pass(clock, 12_000)
@@ -719,7 +770,7 @@ test('the row of a No is kept with the conversation, for a restart of the coordi
   const { w, clock } = await saidNo($, on)
   await pass(clock, 12_000)
   const kept = (w.keeps.at(-1)!.value as { value: { stopped?: unknown[] } }).value
-  expect(kept.stopped).toEqual([{ name: 'AC-12', id: SESSION, what: 'Bash: git push', at: expect.any(Number), isSeen: true }])
+  expect(kept.stopped).toEqual([{ name: 'AC-12', id: SESSION, what: 'Bash: git push', at: expect.any(Number), isSeen: true, since: expect.any(Number) }])
 })
 
 test('after a restart the row of a No is there again', async ($, on) => {
@@ -992,6 +1043,17 @@ test('a worker that was open when the switch went off asks nothing in the pane a
   await pass(clock, 3000)
   expect(w.writes.length).toBe(before)
   expect(got).toEqual({})
+})
+
+test('with the switch off since the dialog, the words are not asked', async ($, on) => {
+  const { w, clock } = world(on, 'worker', { who: who('worker'), files: { [`${F}/public`]: await publicOf(newKey()) } })
+  await start($, clock)
+  void dialog($)
+  await pass(clock)
+  w.who = { ...who('worker'), inbox: '' }
+  await endTurn($, clock)
+  for (let i = 0; i < 20_000 && w.asked.length === 0; i++) await (i % 20 === 0 ? pass(clock, 100) : clock.settle())
+  expect(w.asked).toEqual([])
 })
 
 test('a failure leaves the dialog in its window', async ($, on) => {

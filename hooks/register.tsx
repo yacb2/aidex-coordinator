@@ -672,7 +672,7 @@ export const register: Register = on => {
       void apart($, identify($).then(self => (self?.kind === 'coordinator' ? refreshSessions($) : undefined)))
       const inbox = known?.kind === 'worker' ? known.inbox : ''
       const ended = turns
-      if (inbox) $.clock.after(CONNECT_MS, () => void apart($, connect($, inbox, () => turns === ended)))
+      if (inbox) $.clock.after(CONNECT_MS, () => void apart($, connect($, inbox, () => turns === ended, async () => (await askAgain($)).inbox === inbox)))
     }
     return next(e)
   })
@@ -972,7 +972,7 @@ export const register: Register = on => {
         return self.kind === 'coordinator' && self.inbox === folder
       }
       const did = await answer($, folder, e.surface, r.id, r.raw, option, isOn)
-      if (did === 'early') $.ui.toast('The pane had just changed, or a key was held down: look at it, wait two seconds and press again.')
+      if (did === 'early') $.ui.toast('This press did not count: the pane had just changed, a key was held down, or an answer was on its way. Look at it, wait three seconds and press again.')
       else if (did === 'off') $.ui.toast('Answers from here were switched off, or the switch cannot be read: answer it in its window.')
       else {
         const at = await $.clock.now()

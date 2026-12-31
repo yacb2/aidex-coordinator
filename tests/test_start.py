@@ -197,6 +197,16 @@ class Start(unittest.TestCase):
         for row in ("| POSTED | approved, merged", "| SENT | your review is on", "`YES-FROM-ROBIN:`"):
             self.assertIn(row, core)
 
+    def test_several_steps_with_one_yes_only_with_the_switch_on(self):
+        words = "Several steps of one job"
+        for value, is_there in ((None, False), (False, False), (True, True)):
+            self.profile(PROFILE if value is None else {**PROFILE, "inbox": value})
+            core = self.start("AC-1", "1")["core"]
+            self.assertEqual(words in core, is_there, value)
+            self.assertNotIn("{{", core)
+            self.assertNotIn("[cut here", core)
+            self.assertNotIn(words, self.start("tower")["core"])
+
 
 if __name__ == "__main__":
     unittest.main()

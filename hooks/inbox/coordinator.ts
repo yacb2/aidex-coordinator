@@ -8,6 +8,7 @@ const PLACE_MS = 10_000 // an empty place at the end stays this long, so that a 
 const JUMP_MS = 5_000 // between two looks: the computer slept, and the files of the workers look old for a moment
 const GONE_MS = 600_000 // a file that nobody took away
 const SETTLE_MS = 1_500 // a press sooner after a drawing with other places was meant for what was there before
+const HELD_MS = 2_500 // after a press that came too soon: the first repeat of a key held down comes up to 1.8 s later on macOS
 const SIGHT_MS = 1_000 // the pane is looked for four times a second: an older look says nothing about now
 const MOST = 20
 const MOST_OF_ONE = 3
@@ -17,7 +18,7 @@ const MOST_BYTES = 64_000
 let key: Uint8Array | null = null
 let publicKey = ''
 let words = ''
-let isSigning = false
+let signing: { id: string; option: string; isTakenBack: boolean } | null = null // the answer that is on its way
 let lookedAt = 0
 let awakeAt = 0
 let seenAt = 0 // the last look that found the pane in sight; 0 when the last look did not
@@ -93,7 +94,7 @@ export const merged = (looked: Asked[], now: Asked[]) => looked.map(a => now.fin
 export function placed(surface: string, ids: string[], layout: string, now: number) {
   const was = places.get(surface)
   const isKept = was?.layout === layout && now >= was.drawnAt && now - was.drawnAt < SETTLE_MS
-  places.set(surface, { ids, layout, at: isKept ? was.at : now, drawnAt: now })
+  places.set(surface, { ids, layout, at: isKept ? was.at : Math.max(now, was?.at ?? 0), drawnAt: now })
 }
 
 /** The pane is not in sight any more: what was in which place was read by nobody since, so a press waits for the next drawing. */
@@ -110,19 +111,25 @@ export function sighted(isShown: boolean, now: number): boolean {
 }
 
 /** Signs the text that was drawn over the button. `early`: the places had just changed, or another answer is on its way, or this one is over.
+ *  Another button of the same request takes back an answer that is still on its way, from any screen.
  *  `off`: the switch is off by now. */
 export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
   const now = await $.clock.now()
   const place = places.get(surface)
-  if (key === null || isSigning || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS) {
-    if (place !== undefined && !isSigning) place.at = now // a key held down presses again and again: it never gets there
+  if (signing !== null) {
+    if (signing.id === id && signing.option !== option) signing.isTakenBack = true
+    return 'early'
+  }
+  if (key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS) {
+    if (place !== undefined) place.at = now + HELD_MS - SETTLE_MS // a key held down presses again and again: it never gets there
     return 'early'
   }
   const { at } = place
-  isSigning = true
+  const mine = { id, option, isTakenBack: false }
+  signing = mine
   try {
     if (!(await isOn())) return 'off'
-    if (places.get(surface)?.at !== at || over.has(id)) return 'early'
+    if (mine.isTakenBack || places.get(surface)?.at !== at || over.has(id)) return 'early'
     over.add(id)
     await $.fs.write(`${folder}/answers/${id}.json`, JSON.stringify({ answer: option, mark: await sign(key, raw, option) }))
     return 'sent'
@@ -130,6 +137,6 @@ export async function answer($: EngineInterface, folder: string, surface: string
     over.delete(id)
     throw error
   } finally {
-    isSigning = false
+    signing = null
   }
 }

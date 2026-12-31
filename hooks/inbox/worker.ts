@@ -118,13 +118,14 @@ function decided(tool: string, input: Record<string, unknown>, answer: string): 
 }
 
 /** After a turn that needed the owner, in this window: which words the coordinator's pane shows, among others that no pane shows. */
-export async function connect($: EngineInterface, folder: string, isFree: () => boolean) {
+export async function connect($: EngineInterface, folder: string, isFree: () => boolean, isOn: () => Promise<boolean>) {
   if (!isPairDue || isConnecting) return
   const key = await publicKey($, folder)
   if (key === '' || key === trusted) {
     isPairDue = false
     return
   }
+  if (!(await isOn())) return
   const real = await wordsOf(key)
   const others = await Promise.all([0, 1].map(async () => wordsOf(await publicOf(newKey()))))
   const at = crypto.getRandomValues(new Uint8Array(1))[0]! % 3 // 256 is not a multiple of 3: of no weight here, the place is no secret

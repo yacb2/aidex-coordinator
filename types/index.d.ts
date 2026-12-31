@@ -64,8 +64,8 @@ export type Held = {
   isBeside?: boolean
 }
 
-/** A session whose turn a No from the pane stopped, and `what` did not run. `isSeen`: a sweep since then found it at rest. */
-export type Stopped = { name: string; id: string; what: string; at: number; isSeen: boolean }
+/** A session whose turn a No from the pane stopped, and `what` the No was to. `isSeen`: a sweep since then found it at rest, in a status that began `since`. */
+export type Stopped = { name: string; id: string; what: string; at: number; isSeen: boolean; since?: number }
 
 /** Up to when what a session asked is settled, by class. */
 export type Marks = { question?: number; note?: number; block?: number; maybe?: number }

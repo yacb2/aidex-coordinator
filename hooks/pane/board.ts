@@ -151,7 +151,8 @@ export const STOP_MS = 5_000 // a No is heard there within a second: a sweep tha
 export function applyNo(board: Board, raw: string, now: number): Board {
   const { session, name, tool, input } = JSON.parse(raw) as { session: string; name: string; tool: string; input: Record<string, unknown> }
   if (tool === 'AskUserQuestion') return board
-  const first = Object.values(input).find(v => typeof v === 'string')
+  // The caller chooses the order of the fields, and a description may stand before the command.
+  const first = [input.command, input.file_path, input.notebook_path, input.url, ...Object.values(input)].find(v => typeof v === 'string')
   const what = said(first === undefined ? tool : `${tool}: ${first}`)
   return { ...board, stopped: [...board.stopped.filter(s => s.id !== session), { name, id: session, what, at: now, isSeen: false }] }
 }
@@ -180,7 +181,8 @@ export function applySweep(board: Board, answer: unknown, now: number, startedAt
       if (startedAt < stop.at + STOP_MS) return [stop]
       const s = sessions.find(s => s.id === stop.id)
       if (s === undefined) return isWhole ? [] : [stop]
-      return isAtRest(s, stop.at) ? [{ ...stop, name: s.name, isSeen: true }] : []
+      const since = stop.since ?? s.updatedAt // of its status: another one later is a turn that no sweep saw
+      return isAtRest(s, stop.at) && s.updatedAt === since ? [{ ...stop, name: s.name, isSeen: true, ...(since == null ? {} : { since }) }] : []
     }),
     sweptAt: now,
     sweepError: null,
@@ -517,7 +519,7 @@ export function view(whole: Board, now: number): View {
     const of = { name: s.name, id: idOf(s.name, s.id ?? ''), kind: 'decision' as const }
     if (s.status === 'waiting') needs.push({ ...of, at: s.updatedAt, text: '', badge: clean(s.waitingFor) || 'waiting' })
     const stop = board.stopped.find(stop => stop.isSeen && stop.id === s.id)
-    if (stop !== undefined) needs.push({ ...of, at: stop.at, text: `Waits for an order. Not run: ${stop.what}`, badge: 'stopped by your No' })
+    if (stop !== undefined) needs.push({ ...of, at: stop.at, text: `Waits for an order. You said No to: ${stop.what}`, badge: 'stopped by your No' })
     if (isParked(s) && s.error) needs.push({ ...of, at: s.updatedAt, label: 'Park error', text: clean(s.error) })
     for (const a of s.asks.filter(a => a.group === 'maybe')) {
       const at = a.at ?? 0
