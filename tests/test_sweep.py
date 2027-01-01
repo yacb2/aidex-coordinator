@@ -16,6 +16,8 @@ import unittest
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+import isolate  # noqa: E402,F401  before anything of the plugin is loaded
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("sweep", ROOT / "scripts/sweep.py")
 sweep = importlib.util.module_from_spec(spec)

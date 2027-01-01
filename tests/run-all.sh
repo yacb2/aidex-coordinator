@@ -4,7 +4,7 @@
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/run-all.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-unset AIDEX_COORDINATOR_PROJECT # a worker that runs this has it, and it stands for a profile that is not there
+source tests/clean-env.sh
 tests=(tests/test-*.sh tests/test_*.py)
 for t in "${tests[@]}"; do
   case "$t" in *.py) run=python3 ;; *) run=bash ;; esac

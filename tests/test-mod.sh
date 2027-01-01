@@ -2,6 +2,7 @@
 # test-mod.sh: `claude plugin validate` and `claude plugin test` on the plugin (the hooks module; tests in tests/mod/).
 # Exit 0 pass, 1 fail, 2 SKIP where claude or those commands do not exist. Claude Code's folder is a temporary one.
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+source tests/clean-env.sh
 command -v claude > /dev/null 2>&1 || { echo "SKIP: claude is not installed"; exit 2; }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-mod.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT

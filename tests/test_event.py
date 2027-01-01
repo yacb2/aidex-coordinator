@@ -11,6 +11,8 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+import isolate  # noqa: E402,F401  before anything of the plugin is loaded
 MARKER = "ACME_WORKER"
 PROFILE = {"coordinator": "tower", "owner": "Robin", "worker_marker": MARKER, "event_names": {"NEEDS-OWNER": "NEEDS-ROBIN"}}
 

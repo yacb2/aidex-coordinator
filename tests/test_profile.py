@@ -11,6 +11,8 @@ import unittest
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+import isolate  # noqa: E402,F401  before anything of the plugin is loaded
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "hooks"))
 import coordinator_profile as prof  # noqa: E402
