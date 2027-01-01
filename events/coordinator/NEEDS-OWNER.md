@@ -2,7 +2,7 @@ This goes first in what you tell {{owner}}.
 1. Sweep the worker: what exactly waits (a round, a dialog, a text), and is it still open? An answer already given and
    not read goes to the worker instead of back to {{owner}}.
 2. Did {{owner}} already order it, here, in that window or for good? Where a relayed go counts, and after the check of step 4, send it with the
-   exact words, when they were said and the head or draft they were for. Pass only what {{owner}} said, never what you infer. Elsewhere say
+   exact words, when they were said and, for a go to one draft, its head. Pass only what {{owner}} said, never what you infer. Elsewhere say
    which window needs those words again, and why.
    A doubt of the work: answer `DECIDED:`, only if the project's own text lets you settle it. Never what others will see, production, a deletion,
    money, secrets, settings, rules, hooks, taste or scope. In doubt it is {{owner}}'s.
