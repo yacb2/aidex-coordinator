@@ -76,6 +76,9 @@ class Isolate(unittest.TestCase):
     def test_the_real_folders_are_out_of_reach_of_a_child_too(self):
         seen = [f for f in isolate.FOLDERS if os.path.basename(f) in os.listdir(os.path.dirname(f))]  # the parent still names them
         self.assertIn(f"{isolate.HOME}/.claude", seen)
+        for name in (".claude", ".claude.json", ".claude-work", ".config", ".local", ".abduco", "Library/LaunchAgents", "Library/Application Support/command-center"):
+            self.assertIn(f"{isolate.HOME}/{name}", isolate.FOLDERS)
+        self.assertIn("/private/tmp/cc-socks", isolate.FOLDERS)
         for folder in seen:
             with self.subTest(folder=folder):
                 with self.assertRaises(PermissionError):
@@ -83,6 +86,8 @@ class Isolate(unittest.TestCase):
                 written = folder if folder.endswith(".json") else f"{folder}/written-by-a-test"
                 with self.assertRaises(PermissionError):  # a name that is not there is only refused to who would create it
                     os.close(os.open(written, os.O_WRONLY | (0 if written == folder else os.O_CREAT | os.O_EXCL)))
+                    if written != folder:  # the lock is broken: leave nothing behind
+                        os.unlink(written)
                 child = subprocess.run(["/bin/ls", folder], capture_output=True, text=True)
                 self.assertEqual((child.returncode != 0, child.stdout), (True, ""))
 
