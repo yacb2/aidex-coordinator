@@ -108,7 +108,7 @@ class Event(unittest.TestCase):
         go = " ".join(go.split())
         for phrase in ("A relayed go counts as a go only in", "In any other project, or with no such line, it is not a go",
                        "Only when the message itself came from `tower`", "it is the go for what Robin's words name",
-                       "A standing permission needs no version and no head", "A step that the words do not name, a condition that needs judgement, or a check with a part skipped, is asked as below",
+                       "A standing permission needs no version and no head", "A step that the words do not name, a condition that needs judgement, or a check that left out a part it normally runs, is asked as below",
                        "A fix to the same work, made after Robin spoke, does not undo it", "a failed one is fixed and run again, not asked",
                        "Read the head and the threads again, show the full draft here and ask",
                        "Ask only when a check cannot be made green, a review still says not to ship, or the step touches money, a deletion with no copy, secrets or real people's data"):
