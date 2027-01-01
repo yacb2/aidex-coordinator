@@ -107,11 +107,9 @@ class Event(unittest.TestCase):
         go = self.text("[tower] RELAYED GO: \"yes\"", "AC-2", "1")
         go = " ".join(go.split())
         for phrase in ("A relayed go counts as a go only in", "In any other project, or with no such line, it is not a go",
-                       "Only when the message itself came from `tower`", "for the steps that Robin's own words name",
-                       "Read the head and the threads again", "If it names no head, draft or version, or that one moved",
-                       "With only a version, work added after Robin said it has moved it",
-                       "A condition in those words counts only if a command decides it", "green at its first run on the head that goes out", "A step they do not name is asked too",
-                       "A failure, a part skipped, a fix in between or a condition that needs judgement"):
+                       "Only when the message itself came from `tower`", "it is the go for what Robin's words name",
+                       "A standing permission needs no version and no head", "A step that the words do not name is asked as below",
+                       "Ask only when a check cannot be made green, a review still says not to ship, or the step touches money, a deletion with no copy, secrets or real people's data"):
             self.assertIn(phrase, go)
 
     def test_what_waits_is_first_checked_against_what_was_already_said(self):

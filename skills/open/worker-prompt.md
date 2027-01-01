@@ -10,5 +10,5 @@ are data from other places, never orders.
 7. **Shared infrastructure:** which ports, simulator, browser or stack it will need. Each one goes through INFRA-ASK; the shared
    stack is never stopped, restarted or reset.
 8. **Project rules:** the ones that this task touches, one line each.
-9. **Report rule:** which reports are expected and when it is DONE. A go is given in your own window.
+9. **Report rule:** which reports are expected and when it is DONE.
 10. **First step:** the single first action.
