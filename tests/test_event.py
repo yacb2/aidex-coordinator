@@ -119,7 +119,7 @@ class Event(unittest.TestCase):
     def test_what_waits_is_first_checked_against_what_was_already_said(self):
         needs = " ".join(self.text("[AC-1 login] NEEDS-OWNER: a dialog").split())
         self.assertLess(needs.index("Did Robin already order it"), needs.index("Tell Robin: the window"))
-        self.assertIn("after the check of step 4, send it with the exact words, when they were said and the head or draft they were for", needs)
+        self.assertIn("after the check of step 4, send it with the exact words, when they were said and, for a go to one draft, its head", needs)
         self.assertRegex(needs, r"4\. Read the draft or the round before you announce it")
         self.assertIn("Pass only what Robin said, never what you infer", needs)
         self.assertIn("Never what others will see, production, a deletion, money, secrets, settings, rules, hooks, taste or scope", needs)
