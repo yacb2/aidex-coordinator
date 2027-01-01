@@ -5,6 +5,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,8 @@ class Isolate(unittest.TestCase):
         project = str(self.tmp / "project")
         self.lent = {**os.environ, "HOME": str(self.tmp / "home"), "AIDEX_COORDINATOR_PROJECT": project, "CLAUDE_PROJECT_DIR": project,
                      "AIDEX_COORDINATOR_SETTINGS": f"{project}/worker.json", "AIDEX_COORDINATOR_WORKER": "hub", "PERSONAL_COORDINATOR": "hub",
-                     "CLAUDE_CONFIG_DIR": str(self.tmp / "home/.claude")}
+                     "CLAUDE_CONFIG_DIR": str(self.tmp / "home/.claude"), "CLAUDE_CODE_MESSAGING_SOCKET": "/x.sock", "CLAUDE_PID": "1",
+                     "CLAUDECODE": "1", "NO_CLAUDE_RESTORE": "1"}
 
     def test_a_test_run_by_a_worker_session_never_calls_its_window_command(self):
         """One test of the file that opened real sessions, run alone and by name: both start with the variables of a worker."""
@@ -54,7 +56,7 @@ class Isolate(unittest.TestCase):
     def test_the_shell_side_forgets_what_a_worker_lends(self):
         r = subprocess.run(["bash", "-c", "source tests/clean-env.sh; env"], cwd=ROOT, env=self.lent, capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
-        self.assertNotRegex(r.stdout, r"(?m)^(AIDEX_COORDINATOR_|PERSONAL_COORDINATOR|CLAUDE_)")
+        self.assertNotRegex(r.stdout, r"(?m)^(AIDEX_COORDINATOR_|PERSONAL_COORDINATOR|CLAUDE|NO_CLAUDE_)")
         for file in ("run-all.sh", "test-mod.sh"):
             self.assertRegex((ROOT / "tests" / file).read_text(), r"(?m)^source tests/clean-env\.sh$")
 
@@ -62,24 +64,51 @@ class Isolate(unittest.TestCase):
         self.assertEqual(set(os.environ) - set(isolate.KEPT) - {"HOME", "__CF_USER_TEXT_ENCODING"}, set())
         self.assertNotEqual(os.path.realpath(os.environ["HOME"]), isolate.HOME)
 
+    def refused(self, run):
+        """Run directly or by a shell, which says 126 for a command that is there and may not be run."""
+        with self.subTest(run=run):
+            with self.assertRaises(PermissionError):
+                subprocess.run(run, capture_output=True, timeout=30)
+            r = subprocess.run(["/bin/sh", "-c", '"$@"', "sh", *run], capture_output=True, text=True, timeout=30)
+            self.assertEqual((r.returncode, r.stdout), (126, ""), r.stderr)
+
     @unittest.skipUnless(sys.platform == "darwin", "the second layer is of macOS")
-    def test_the_real_folders_and_commands_are_out_of_reach_of_a_child_too(self):
-        """Every command here only prints, so that a broken lock opens nothing."""
-        for folder in isolate.FOLDERS:
-            if os.path.lexists(folder):  # lstat is refused as well: then it raises
-                self.fail(f"{folder} can be seen")
-        for command in (["/bin/launchctl", "version"], ["/usr/bin/osascript", "-e", "1"], [f"{isolate.HOME}/.local/bin/claude", "--version"]):
-            for run in (command, ["/bin/sh", "-c", '"$@"', "sh", *command]):
-                with self.subTest(run=run):
-                    try:
-                        r = subprocess.run(run, capture_output=True, text=True, timeout=30)
-                    except OSError:
-                        continue
-                    self.assertNotEqual(r.returncode, 0, r.stdout)
-        seen = subprocess.run(["/bin/sh", "-c", f'ls "{isolate.HOME}/.claude"'], capture_output=True, text=True)
-        self.assertEqual((seen.returncode != 0, seen.stdout), (True, ""))
-        outside = tempfile.gettempdir()
-        self.assertTrue(os.access(outside, os.W_OK), "a test still has its own folder")
+    def test_the_real_folders_are_out_of_reach_of_a_child_too(self):
+        seen = [f for f in isolate.FOLDERS if os.path.basename(f) in os.listdir(os.path.dirname(f))]  # the parent still names them
+        self.assertIn(f"{isolate.HOME}/.claude", seen)
+        for folder in seen:
+            with self.subTest(folder=folder):
+                with self.assertRaises(PermissionError):
+                    os.lstat(folder)
+                written = folder if folder.endswith(".json") else f"{folder}/written-by-a-test"
+                with self.assertRaises(PermissionError):  # a name that is not there is only refused to who would create it
+                    os.close(os.open(written, os.O_WRONLY | (0 if written == folder else os.O_CREAT | os.O_EXCL)))
+                child = subprocess.run(["/bin/ls", folder], capture_output=True, text=True)
+                self.assertEqual((child.returncode != 0, child.stdout), (True, ""))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the second layer is of macOS")
+    def test_no_command_that_opens_something_can_be_run(self):
+        """Every real command here only prints, so that a broken lock opens nothing."""
+        for run in (["/bin/launchctl", "version"], ["/usr/bin/osascript", "-e", "1"], ["/usr/bin/open", "-h"]):
+            self.refused(run)
+        with tempfile.TemporaryDirectory(dir=ROOT, prefix=".decoy.") as folder:  # by its name, in no folder of the list
+            for name in ("harmless", "abduco", "claude", "tmux"):
+                file = pathlib.Path(folder, name)
+                file.write_text("#!/bin/sh\necho ran\n")
+                file.chmod(0o755)
+                if name == "harmless":
+                    self.assertEqual(subprocess.run([file], capture_output=True, text=True).stdout, "ran\n")
+                else:
+                    self.refused([str(file)])
+
+    @unittest.skipUnless(sys.platform == "darwin", "the second layer is of macOS")
+    def test_no_signal_leaves_the_run(self):
+        """Signal 0 only asks whether a signal could be sent. The parent is who started this run, outside."""
+        with self.assertRaises(PermissionError):
+            os.kill(os.getppid(), 0)
+        child = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
+        os.killpg(child.pid, signal.SIGKILL)
+        self.assertEqual(child.wait(10), -signal.SIGKILL)
 
 
 if __name__ == "__main__":

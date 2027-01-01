@@ -6,7 +6,7 @@ source tests/clean-env.sh
 command -v claude > /dev/null 2>&1 || { echo "SKIP: claude is not installed"; exit 2; }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-mod.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-export CLAUDE_CONFIG_DIR="$TMP"
+export CLAUDE_CONFIG_DIR="$TMP" HOME="$TMP"
 listed="$(claude plugin --help 2>&1)"
 for verb in validate test; do
   grep -qE "^  $verb " <<<"$listed" || { echo "SKIP: claude has no 'plugin $verb'"; exit 2; }
