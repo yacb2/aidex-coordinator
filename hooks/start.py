@@ -31,8 +31,8 @@ def settings(p):
         lines.append("- Skills of this plugin not used here: " + ", ".join(p["skills_off"]))
     if p["relayed_go_projects"]:
         lines.append("- A relayed go counts as a go only in: " + ", ".join(p["relayed_go_projects"]))
-        lines.append("- In those projects, under a relayed go or a standing permission, this goes before the text on roles: a failed check is fixed and run again, "
-                     "not asked; a fix to the same work, and the head that it moves, does not undo the order and is not shown again. Ask when a check cannot be made "
+        lines.append("- In those projects, under a relayed go or a standing permission (written, or said in your window for every time), this goes before the text on "
+                     "roles: a standing permission needs no version and no head; a failed check is fixed and run again, not asked; a fix to the same work, and the head that it moves, does not undo the order and is not shown again. Ask when a check cannot be made "
                      "green, a review still says not to ship, or the step touches money, a deletion with no copy, secrets or real people's data.")
     else:
         lines.append("- A relayed go is never a go.")

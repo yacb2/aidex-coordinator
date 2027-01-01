@@ -143,6 +143,7 @@ class Start(unittest.TestCase):
         bare = self.start("tower")["project"]
         self.assertIn("A relayed go is never a go.", bare)
         self.assertIn("Bridge: not available", bare)
+        self.assertNotIn("a standing permission needs no version", bare)
         self.assertNotIn("In those projects", bare)  # with no list, nothing is an exception to the core text
         client = self.tmp / "client.sh"
         client.touch()
@@ -150,7 +151,7 @@ class Start(unittest.TestCase):
                       "language": "French", "channel_words": {"bridge": "pont"}, "skills_off": ["turns"]},
                      core_extra="Ask {{owner}} in {{coordinator}}.")
         full = self.start("tower")["project"]
-        for text in ("only in: shed", "a failed check is fixed and run again, not asked; a fix to the same work, and the head that it moves, does not undo the order",
+        for text in ("only in: shed", "a standing permission needs no version and no head; a failed check is fixed and run again, not asked; a fix to the same work, and the head that it moves, does not undo the order",
                      "a review still says not to ship, or the step touches money, a deletion with no copy, secrets or real people's data", f"`{client}`; the peer coordinator is `harbour`", "French", 'bridge: "pont"', "turns",
                      "Ask Robin in tower."):
             self.assertIn(text, full)
