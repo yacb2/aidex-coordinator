@@ -26,19 +26,24 @@ let awakeAt = 0
 let seenAt = 0 // the last look that found the pane in sight; 0 when the last look did not
 const over = new Set<string>() // answered or gone: an id never comes back with another text
 /** What was chosen for the questions of a dialog and not sent yet, and which screen of it this is: no two screens with other answers have one number. */
-type Draft = { given: Given[]; screen: number; typedOn: string[] }
+type Draft = { given: Given[]; screen: number; typed: Record<string, string>; field: number; held: Record<string, string> }
 const drafts = new Map<string, Draft>() // by request
 const places = new Map<string, { ids: string[]; layout: string; at: number; drawnAt: number }>() // by surface
 
 export const publicKeyOf = () => publicKey
 export const shownWords = () => words
-export const givenTo = (id: string): Draft => drafts.get(id) ?? { given: [], screen: 0, typedOn: [] }
+export const givenTo = (id: string): Draft => drafts.get(id) ?? { given: [], screen: 0, typed: {}, field: 0, held: {} }
 /** What the field of a question holds on a surface that no Enter kept: nothing is sent from there beside it. */
 export function typing(surface: string, id: string, text: string) {
   const was = givenTo(id)
-  drafts.set(id, { ...was, typedOn: [...was.typedOn.filter(s => s !== surface), ...(text.trim() === '' ? [] : [surface])] })
+  drafts.set(id, { ...was, typed: { ...was.typed, [surface]: text } })
 }
-export const isTyping = (surface: string, id: string) => givenTo(id).typedOn.includes(surface)
+export const isTyping = (surface: string, id: string) => (givenTo(id).typed[surface] ?? '').trim() !== ''
+/** A terminal empties a field at each Enter, also one that was refused here, and when the pane goes: another field takes its place, with the words in it. */
+export function refill(id: string) {
+  const was = drafts.get(id)
+  if (was !== undefined && Object.keys(was.typed).length > 0) drafts.set(id, { ...was, field: was.field + 1, held: was.typed })
+}
 
 export async function begin() {
   key = newKey()
@@ -111,7 +116,10 @@ export function placed(surface: string, ids: string[], layout: string, now: numb
 }
 
 /** The pane is not in sight any more: what was in which place was read by nobody since, so a press waits for the next drawing. */
-export const forget = () => places.clear()
+export function forget() {
+  places.clear()
+  for (const id of drafts.keys()) refill(id)
+}
 
 const isSeen = (now: number) => seenAt > 0 && now >= seenAt && now - seenAt <= SIGHT_MS
 
@@ -147,7 +155,7 @@ export async function give($: EngineInterface, surface: string, id: string, befo
   const { given, screen } = givenTo(id)
   if (!isCounted || JSON.stringify(given) !== JSON.stringify(before)) return 'early'
   if (next === 'nothing') return 'nothing'
-  drafts.set(id, { given: next === 'back' ? before.slice(0, -1) : [...before, next], screen: screen + 1, typedOn: [] })
+  drafts.set(id, { given: next === 'back' ? before.slice(0, -1) : [...before, next], screen: screen + 1, typed: {}, field: 0, held: {} })
   return 'kept'
 }
 

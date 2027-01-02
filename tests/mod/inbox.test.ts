@@ -1181,6 +1181,7 @@ test('other words than those of the coordinator connect nothing, and a new need 
 
 const ASKED = { tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }, { question: 'And?', options: [{ label: 'C' }, { label: 'Back' }] }] } }
 const at = (step: number, i: number | string) => `inbox:${ID}:${step}:${i}`
+const fieldOf = async (s: Awaited<ReturnType<typeof screen>>) => (await s.ui.findAll({ type: 'Input' }))[0]!.key!
 const sent = (w: { files: Record<string, string> }) => w.files[`${F}/answers/${ID}.json`]
 async function asks($: Engine, on: On, more: Partial<Request> = ASKED) {
   const c = await coordinator($, on)
@@ -1266,7 +1267,7 @@ test('empty words choose nothing, and words that do not fit whole are not kept',
   const { w, ready } = await asks($, on)
   for (const text of ['  ', 'x'.repeat(2001), 'a\n'.repeat(60) + 'a']) {
     const s = await ready()
-    await s.ui.input({ key: at(0, 'words'), text })
+    await s.ui.input({ key: await fieldOf(s), text })
     expect((await ready()).text).toContain('question 1 of 2')
   }
   expect(w.toasts).toHaveLength(2)
@@ -1416,12 +1417,42 @@ test('a key held down on a row of the board answers nothing above it', async ($,
   expect(sent(c.w)).not.toBe(undefined)
 })
 
+test('words that were refused are in the field again, and so are those not sent when the pane comes back', async ($, on) => {
+  const { w, ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions } })
+  const field = async (s: Awaited<ReturnType<typeof screen>>) => {
+    const f = (await s.ui.findAll({ type: 'Input' }))[0]!
+    return { key: f.key!, value: (f.props as { value?: string }).value }
+  }
+  let s = await ready()
+  const long = 'only if '.repeat(300)
+  let key = (await field(s)).key
+  await s.ui.input({ key, text: long }) // the terminal empties a field at Enter
+  let now = await field(await screen($))
+  expect(now.value).toBe(long)
+  expect(now.key).not.toBe(key) // a field of its own, or the surface would keep the empty one
+  s = await screen($)
+  await s.ui.input({ key: now.key, text: 'tomorrow' }) // too soon
+  now = await field(await screen($))
+  expect(now.value).toBe('tomorrow')
+  s = await ready()
+  await s.ui.input({ key: (await field(s)).key, text: 'half a', kind: 'change' })
+  w.isBehind = true
+  await ready()
+  w.isBehind = false
+  s = await ready()
+  now = await field(s)
+  expect(now.value).toBe('half a')
+  await s.ui.input({ key: now.key, text: 'half a day' })
+  expect((await ready()).text).toContain('| YOUR WORDS: half a day')
+})
+
 test('words that an Enter did not keep still hold the options, until the field is emptied', async ($, on) => {
   const { w, ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions } })
   await (await ready()).ui.input({ key: at(0, 'words'), text: 'only if '.repeat(300) })
   await (await ready()).ui.press({ key: at(0, 0) })
   expect(sent(w)).toBe(undefined)
-  await (await ready()).ui.input({ key: at(0, 'words'), text: '' }) // an Enter in an empty field is enough
+  const s = await ready()
+  await s.ui.input({ key: await fieldOf(s), text: '', kind: 'change' })
   await (await ready()).ui.press({ key: at(0, 0) })
   expect(sent(w)).not.toBe(undefined)
 })
