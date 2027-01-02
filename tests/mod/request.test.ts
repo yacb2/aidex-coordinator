@@ -127,6 +127,12 @@ test('questions whose answers would not fit together have no buttons from the fi
   expect(drawn(raw, 74, 40, [{ words: 'w\n'.repeat(40) + 'w' }])!.options).toEqual([])
 })
 
+test('when a later question cannot be answered here, the first one has no buttons either', () => {
+  const raw = (label: string) => request({}, { tool: 'AskUserQuestion', input: { questions: [{ question: 'a', options: [{ label: 'A' }] }, { question: 'b', options: [{ label }, { label: 'No' }] }] } })
+  expect(drawn(raw('Ship now'))!.options).toHaveLength(1)
+  expect(drawn(raw('Ship \u2014 now'))!.options).toEqual([])
+})
+
 test('one question alone is sent by the press of its option, and words of his own are shown first', () => {
   const raw = request({}, ask({}))
   expect(drawn(raw)!.choices[0]).toEqual({ label: 'A', send: '[{"pick":"A"}]', said: 'A' })

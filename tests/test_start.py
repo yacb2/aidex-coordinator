@@ -269,7 +269,7 @@ class Start(unittest.TestCase):
             self.profile(PROFILE if value is None else {**PROFILE, "inbox": value})
             core = self.start("AC-1", "1")["core"]
             self.assertEqual(words in core, is_there, value)
-            self.assertEqual("only with `AskUserQuestion`" in core, is_there, value)  # a question in text has nothing to press in the pane
+            self.assertEqual("is always an `AskUserQuestion`" in core, is_there, value)  # a question in text has nothing to press in the pane
             self.assertNotIn("{{", core)
             self.assertNotIn("[cut here", core)
             self.assertNotIn(words, self.start("tower")["core"])

@@ -3,8 +3,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { answer, begin, forget, give, givenTo, look, merged, placed, publicKeyOf, show as showKey, shownWords, sighted } from './inbox/coordinator'
-import { NO, draw, isWords } from './inbox/request'
+import { answer, begin, forget, give, givenTo, look, merged, placed, publicKeyOf, show as showKey, shownWords, sighted, typing } from './inbox/coordinator'
+import { NO, WORDS_ROWS, draw, isWords } from './inbox/request'
 import type { Choice, Given } from './inbox/request'
 import { allowed, begun, checked, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, STOP_MS, age, applyDay, applyNo, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
@@ -965,28 +965,28 @@ export const register: Register = on => {
     const unplaced: string[] = []
     const inboxColumns = e.props.bodyColumns - 3
     const inbox = asked.flatMap(({ raw, end }) => {
-      const first = draw(raw, publicKeyOf(), inboxColumns, bodyRows)
-      const given = first === null ? [] : givenTo(first.id)
-      const r = given.length > 0 ? draw(raw, publicKeyOf(), inboxColumns, bodyRows, given) : first
-      if (r === null) return []
       const rowsLeft = room - top - 1
+      const first = draw(raw, publicKeyOf(), inboxColumns, rowsLeft)
+      const { given, screen } = givenTo(first?.id ?? '')
+      const r = given.length > 0 ? draw(raw, publicKeyOf(), inboxColumns, rowsLeft, given) : first
+      if (r === null) return []
       if (r.height > room - top) {
         if (end === '') unplaced.push(`${r.title}, ${r.lines.length} lines: answer it in its window.`)
         return []
       }
       top += r.height
       const isOpen = isAtTop && end === ''
-      return [{ ...r, end, given, rowsLeft, choices: isOpen ? r.choices : [], takesWords: isOpen && r.takesWords }]
+      return [{ ...r, end, given, screen, rowsLeft, choices: isOpen ? r.choices : [], takesWords: isOpen && r.takesWords }]
     })
     if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines, r.choices.map(c => c.label)])]), now)
     const NOT_COUNTED = 'This press did not count: the pane had just changed, a key was held down, or an answer was on its way. Look at it, wait three seconds and press again.'
-    const keep = async (r: (typeof inbox)[number], next: Given | null) => {
-      if (next !== null && draw(r.raw, publicKeyOf(), inboxColumns, r.rowsLeft, [...r.given, next])?.choices.length === 0) {
-        $.ui.toast('With this answer the request does not fit whole here: make the pane taller, write less, or answer it in its window.')
-        return
-      }
-      if ((await give($, e.surface, r.id, r.given, next)) === 'early') $.ui.toast(NOT_COUNTED)
-      else $.ui.invalidate('ui.render')
+    const keep = async (r: (typeof inbox)[number], next: Given | 'back' | 'nothing', whyNot = '') => {
+      const isFit = typeof next === 'string' || draw(r.raw, publicKeyOf(), inboxColumns, r.rowsLeft, [...r.given, next])?.choices.length !== 0
+      const did = await give($, e.surface, r.id, r.given, isFit ? next : 'nothing')
+      if (did === 'early') $.ui.toast(NOT_COUNTED)
+      else if (did === 'kept') $.ui.invalidate('ui.render')
+      else if (!isFit) $.ui.toast('With this answer the request does not fit whole here: make the pane taller, write less, or answer it in its window.')
+      else if (whyNot !== '') $.ui.toast(whyNot)
     }
     const settle = async (r: (typeof inbox)[number], { send, said }: Extract<Choice, { send: string }>) => {
       const folder = known?.inbox
@@ -1007,11 +1007,14 @@ export const register: Register = on => {
         $.clock.after(STOP_MS + 1_000, () => void apart($, refreshSessions($)))
       }
     }
-    const pressed = (r: (typeof inbox)[number], c: Choice) => ('send' in c ? settle(r, c) : keep(r, 'give' in c ? c.give : null))
+    const pressed = (r: (typeof inbox)[number], c: Choice) => {
+      if (r.takesWords && givenTo(r.id).isTyped) return keep(r, 'nothing', 'There are words in the field that no Enter kept: press Enter there to answer with them, or take them out, and press again.')
+      return 'send' in c ? settle(r, c) : keep(r, 'give' in c ? c.give : 'back')
+    }
     const typed = (r: (typeof inbox)[number], text: string) => {
       const words = text.trim()
-      if (isWords(words)) return keep(r, { words })
-      if (words !== '') $.ui.toast('These words are too many for here: write less, or answer it in its window.')
+      typing(r.id, '') // whether the field keeps a text that was refused is not known here
+      return isWords(words) ? keep(r, { words }) : keep(r, 'nothing', words === '' ? '' : 'These words are too many for here: write less, or answer it in its window.')
     }
     const hasTitle = inbox.length + unplaced.length > 0
     const inboxRows = known?.inbox && (
@@ -1029,11 +1032,13 @@ export const register: Register = on => {
               <Box gap={r.isRow ? 1 : 0} flexDirection={r.isRow ? 'row' : 'column'}>
                 {r.choices.map((c, i) => (
                   // By its place: an option may be called as a button of ours.
-                  <Button key={`inbox:${r.id}:${r.isRow ? c.label : `${r.given.length}:${i}`}`} label={c.label} onPress={() => pressed(r, c)} />
+                  <Button key={`inbox:${r.id}:${r.isRow ? c.label : `${r.screen}:${i}`}`} label={c.label} onPress={() => pressed(r, c)} />
                 ))}
               </Box>
             )}
-            {r.takesWords && <Input key={`inbox:${r.id}:${r.given.length}:words`} placeholder="Or your own words, then Enter: nothing is sent yet" onSubmit={text => typed(r, text)} />}
+            {r.takesWords && (
+              <Input key={`inbox:${r.id}:${r.screen}:words`} rows={WORDS_ROWS} placeholder="Or in your own words, then Enter" onInput={text => typing(r.id, text)} onSubmit={text => typed(r, text)} />
+            )}
             {r.choices.length === 0 && r.end === '' && (
               <Box height={r.height - 1 - r.lines.length}>
                 <Text color="warning" wrap="truncate-end">

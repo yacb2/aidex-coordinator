@@ -86,7 +86,8 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   inside it, `:` the rest of a long line.
 - **A dialog of several questions** is asked one question at a time. Each choice stays in the pane, `Back` takes the last one away, and at the end all the
   questions stand there with their answers over one button that sends them together. The owner's own words go in the field under the options, for that
-  question alone; they are drawn whole before anything is sent. When all of it would not fit at the end, there are no buttons from the start.
+  question alone; they are drawn whole before anything is sent. When any of its screens would not fit there, it has
+  no buttons from the start. An option pressed with words left in the field sends nothing and says so.
 - **What a hook of yours asks** says so on a line that begins with `!`, with its reason or that it is not known. It is asked
   each time, also for a step that the owner has approved in a list. What a plugin above this one asks may have no such line.
 - **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text

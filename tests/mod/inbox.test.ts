@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
-import { begin, look, publicKeyOf } from '../../hooks/inbox/coordinator'
+import { begin, give, givenTo, look, placed, publicKeyOf, sighted } from '../../hooks/inbox/coordinator'
 import { answerOf, isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
 import type { Request } from '../../hooks/inbox/request'
 import { EVENTS, NOW, PANE, report, screen, session, start, swept, world } from './world'
@@ -1232,7 +1232,8 @@ test('Back takes the last answer away, and an option that is called Back is an o
   await s.ui.press({ key: at(2, 1) })
   s = await ready()
   expect(s.text).toContain('question 2 of 2')
-  await s.ui.press({ key: at(1, 2) })
+  await expect(s.ui.press({ key: at(1, 2) })).rejects.toThrow() // the screen of before, with other answers
+  await s.ui.press({ key: at(3, 2) })
   expect((await ready()).text).toContain('question 1 of 2')
   expect(sent(w)).toBe(undefined)
 })
@@ -1283,4 +1284,118 @@ test('a press on another button takes back the answers that are on their way', a
   await pass(clock, 3000)
   await Promise.all([first, second])
   expect(sent(w)).toBe(undefined)
+})
+
+/** A question over a request of another session, which both go on waiting until `gone`. */
+async function above($: Engine, on: On) {
+  const c = await asks($, on)
+  const other = raw(c.key, { id: B, session: SESSION.replace('1', '2') })
+  const live = new Set([ID, B])
+  const beat = async (ms: number) => {
+    for (const [id, text] of [[ID, c.asked], [B, other]] as const) {
+      if (live.has(id)) c.w.files[file(id)] = text
+      else delete c.w.files[file(id)]
+      delete c.w.times[file(id)]
+    }
+    await pass(c.clock, ms)
+    return screen($)
+  }
+  for (let i = 0; i < 4; i++) await beat(1000)
+  return { ...c, live, beat }
+}
+
+test('an Enter that chooses nothing still counts as a press: held down, it answers nothing below', async ($, on) => {
+  const { w, clock, live, beat } = await above($, on)
+  live.delete(ID)
+  await beat(900)
+  const ui = (await screen($)).ui
+  const t0 = clock.now()
+  await ui.input({ key: at(0, 'words'), text: '' })
+  let s = await screen($)
+  while (!s.text.includes('Withdrawn')) s = await beat(100)
+  expect(clock.now() - t0).toBeLessThan(700)
+  while (clock.now() - t0 < 2300) s = await beat(100)
+  await s.ui.press({ key: `inbox:${B}:${YES}` })
+  expect(w.files[`${F}/answers/${B}.json`]).toBe(undefined)
+  for (let i = 0; i < 3; i++) s = await beat(1000)
+  await s.ui.press({ key: `inbox:${B}:${YES}` })
+  expect(w.files[`${F}/answers/${B}.json`]).not.toBe(undefined)
+})
+
+for (const text of ['no wait '.repeat(300), 'no\n'.repeat(60) + 'no']) {
+  test(`words that are too many here still take back an answer on its way, ${text.length}`, async ($, on) => {
+    const { w, clock, ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions } })
+    const s = await ready()
+    w.whoWaits = 2000
+    const press = s.ui.press({ key: at(0, 0) })
+    await clock.settle()
+    await s.ui.input({ key: at(0, 'words'), text })
+    await pass(clock, 3000)
+    await press
+    expect(sent(w)).toBe(undefined)
+  })
+}
+
+test('questions whose answers fit in the pane but not in the room that is left have no buttons at all', async ($, on) => {
+  const long = [0, 1, 2].map(i => ({ question: `${i}${'x'.repeat(74 * 8)}`, options: [{ label: 'A' }] }))
+  const { ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions: long } })
+  const s = await ready()
+  expect(s.text).toContain('question 1 of 3')
+  expect(s.text).toContain('No buttons for this one')
+  expect(s.buttons.filter(b => b.key?.startsWith('inbox:'))).toEqual([])
+})
+
+test('the field for words has its rows, and what stands below is placed under all of it', async ($, on) => {
+  const { beat } = await above($, on)
+  await (await beat(500)).ui.unmount()
+  const both = async (bodyRows: number) => {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows } } })
+    const keys = (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '')
+    await ui.unmount()
+    return [keys.some(k => k.startsWith(`inbox:${ID}`)), keys.some(k => k.startsWith(`inbox:${B}`))]
+  }
+  expect(await both(24)).toEqual([true, true]) // two, eleven (six lines, two options, two of the field, an empty one), six, and five for the board
+  expect(await both(23)).toEqual([true, false])
+})
+
+test('an option pressed with words left in the field sends nothing and says so', async ($, on) => {
+  const { w, ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions } })
+  let s = await ready()
+  await s.ui.input({ key: at(0, 'words'), text: 'only if', kind: 'change' })
+  await s.ui.press({ key: at(0, 0) })
+  expect(sent(w)).toBe(undefined)
+  expect(w.toasts.join()).toContain('words')
+  await s.ui.input({ key: at(0, 'words'), text: '', kind: 'change' })
+  s = await ready()
+  await s.ui.press({ key: at(0, 0) })
+  expect(JSON.parse(sent(w)!).answer).toBe(answerOf([{ pick: 'A' }]))
+})
+
+test('a choice counts only over the answers that its screen showed, and goes with its request', async () => {
+  let now = NOW
+  const files: Record<string, string> = {}
+  const $ = { clock: { now: async () => now }, fs: { list: async (d: string) => Object.keys(files).filter(f => f.startsWith(d)).map(f => ({ kind: 'file', name: f.slice(d.length + 1), size: 9, mtimeMs: now })), read: async (f: string) => files[f]!, remove: async () => {} } } as never
+  await begin()
+  const later = () => {
+    for (let i = 0; i < 10; i++) {
+      now += 500
+      sighted(true, now)
+      placed('terminal', [ID], 'x', now)
+    }
+  }
+  files[file()] = raw(publicKeyOf(), ASKED)
+  let all = await look($, F, [])
+  expect(all).toHaveLength(1)
+  later()
+  expect(await give($, 'terminal', ID, [], { pick: 'A' })).toBe('kept')
+  later()
+  expect(await give($, 'terminal', ID, [], { pick: 'B' })).toBe('early') // from a screen that had not seen the first
+  expect(givenTo(ID).given).toEqual([{ pick: 'A' }])
+  delete files[file()]
+  for (let i = 0; i < 12; i++) {
+    now += 2000
+    all = await look($, F, all)
+  }
+  expect(all).toEqual([])
+  expect(givenTo(ID).given).toEqual([])
 })

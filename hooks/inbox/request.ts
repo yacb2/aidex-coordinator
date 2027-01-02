@@ -14,6 +14,7 @@ export const YES = 'Yes, this once'
 const FIELDS = ['id', 'session', 'name', 'agent', 'why', 'folder', 'key', 'tool', 'input']
 const MOST_QUESTIONS = 4
 const MOST_WORDS = 2000
+export const WORDS_ROWS = 2 // the field for them keeps these, whatever it holds: it never pushes what stands below
 // Each try at a key with words that look like others costs a digest of this many bytes, this many times.
 const ROUNDS = 32
 const BLOCK = 1 << 20
@@ -146,11 +147,10 @@ export function draw(raw: string, publicKey: string, width: number, rowsLeft: nu
   const choices: Choice[] = q ? q.choices : [NO, YES].map(label => ({ label, send: label, said: label }))
   const takesWords = q?.takesWords ?? false
   // An option of a question has a row of its own: its label is as long as its writer wanted.
-  const controls = (q ? choices.length : 1) + (takesWords ? 1 : 0)
-  // The answers together have to fit too, or what was chosen could not be sent: with the longest option where none was chosen yet.
-  const rest = all?.slice(given.length) ?? []
-  const longest = (x: Question) => ({ pick: x.options.map(o => o.label).reduce((m, l) => (l.length > m.length ? l : m)) })
-  const isSendable = rest.length === 0 || all!.length === 1 || draw(raw, publicKey, width, rowsLeft, [...given, ...rest.map(longest)])?.choices.length !== 0
+  const controls = (q ? choices.length : 1) + (takesWords ? WORDS_ROWS : 0)
+  // Every screen that comes after has to be possible here too, or what was chosen could not be sent: with the longest option where none was chosen yet.
+  const next = all && all.length > 1 ? all[given.length] : undefined
+  const isSendable = next === undefined || draw(raw, publicKey, width, rowsLeft, [...given, { pick: next.options.map(o => o.label).reduce((m, l) => (l.length > m.length ? l : m)) }])?.choices.length !== 0
   const isWhole = isSendable && lines.length + controls <= rowsLeft && (q ? choices.every(c => plain(c.label) === c.label && c.label.length + 6 <= width) : NO.length + YES.length + 10 <= width)
   const title = `${plain(r.name).slice(0, 40)} (${r.session.slice(0, 8)})`
   const isOpen = isWhole && r.key === publicKey

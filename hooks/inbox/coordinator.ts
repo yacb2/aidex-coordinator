@@ -25,12 +25,16 @@ let lookedAt = 0
 let awakeAt = 0
 let seenAt = 0 // the last look that found the pane in sight; 0 when the last look did not
 const over = new Set<string>() // answered or gone: an id never comes back with another text
-const drafts = new Map<string, Given[]>() // what was chosen for the questions of a dialog and not sent yet, by request
+/** What was chosen for the questions of a dialog and not sent yet, and which screen of it this is: no two screens with other answers have one number. */
+type Draft = { given: Given[]; screen: number; isTyped: boolean }
+const drafts = new Map<string, Draft>() // by request
 const places = new Map<string, { ids: string[]; layout: string; at: number; drawnAt: number }>() // by surface
 
 export const publicKeyOf = () => publicKey
 export const shownWords = () => words
-export const givenTo = (id: string): Given[] => drafts.get(id) ?? []
+export const givenTo = (id: string): Draft => drafts.get(id) ?? { given: [], screen: 0, isTyped: false }
+/** Words are in the field of a question, and no Enter kept them yet. */
+export const typing = (id: string, text: string) => void drafts.set(id, { ...givenTo(id), isTyped: text.trim() !== '' })
 
 export async function begin() {
   key = newKey()
@@ -128,11 +132,15 @@ function counted(surface: string, id: string, option: string | null, now: number
   return isHeld || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS ? null : place.at
 }
 
-/** Keeps what was chosen for the next question of a dialog, or takes the last one away (null). Nothing leaves this process, and the pane draws
- *  all of it before it can be sent. `before`: what the pane showed when it was pressed. */
-export async function give($: EngineInterface, surface: string, id: string, before: Given[], next: Given | null): Promise<'kept' | 'early'> {
-  if (counted(surface, id, null, await $.clock.now()) === null || JSON.stringify(givenTo(id)) !== JSON.stringify(before)) return 'early'
-  drafts.set(id, next === null ? before.slice(0, -1) : [...before, next])
+/** Keeps what was chosen for the next question of a dialog, or takes the last one away (`back`). Nothing leaves this process, and the pane draws
+ *  all of it before it can be sent. `nothing`: no choice of it can be kept, but it is a press like any other, for a key held down and for an
+ *  answer on its way. `before`: what the pane showed when it was pressed. */
+export async function give($: EngineInterface, surface: string, id: string, before: Given[], next: Given | 'back' | 'nothing'): Promise<'kept' | 'early' | 'nothing'> {
+  const isCounted = counted(surface, id, null, await $.clock.now()) !== null
+  const { given, screen } = givenTo(id)
+  if (!isCounted || JSON.stringify(given) !== JSON.stringify(before)) return 'early'
+  if (next === 'nothing') return 'nothing'
+  drafts.set(id, { given: next === 'back' ? before.slice(0, -1) : [...before, next], screen: screen + 1, isTyped: false })
   return 'kept'
 }
 
