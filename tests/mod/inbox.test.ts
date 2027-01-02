@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
-import { aimed, answer, begin, give, givenTo, isTyping, keyed, look, placed, publicKeyOf, sighted, typing } from '../../hooks/inbox/coordinator'
+import { aimed, answer, begin, drawnField, fieldOf as fieldIn, give, givenTo, isTyping, keyed, look, placed, publicKeyOf, sighted, typing } from '../../hooks/inbox/coordinator'
 import { answerOf, isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
 import type { Request } from '../../hooks/inbox/request'
 import { EVENTS, NOW, PANE, report, screen, session, start, swept, world } from './world'
@@ -1483,28 +1483,34 @@ async function alone() {
   return { $, files, wait, now: () => now }
 }
 
-test('an Enter counts only on the request that the owner moved the keyboard to, a click on any', async () => {
-  const first = 'f'.repeat(32)
-  const other = 'b'.repeat(32)
+test('an Enter counts only on the button that the owner moved the keyboard to, a click on any', async () => {
+  const [first, other, third] = ['f', 'b', 'c'].map(c => c.repeat(32)) as [string, string, string]
   const { $, files, wait, now } = await alone()
-  const yes = (id: string) => answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), YES, [], async () => true)
+  const yes = (id: string) => answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), YES, [], `inbox:${id}:Yes`, async () => true)
+  const press = async (id: string) => {
+    wait([first, other], `${now()}`)
+    keyed(now())
+    return yes(id)
+  }
   wait([first, other], 'x')
   aimed(`inbox:${first}:0:words`)
   keyed(now())
-  expect(await give($, 'terminal', first, [], { words: 'a bird' })).toBe('kept')
-  wait([first, other], 'y') // the field is gone, and the keyboard fell on the Yes of the other one (seen live)
+  expect(await give($, 'terminal', first, [], { words: 'a bird' })).toBe('kept') // the field: what is typed there is his
+  expect(await press(other)).toBe('early') // the field is gone, and the keyboard fell on the Yes of another (seen live)
+  wait([first, other], 'y')
   keyed(now())
+  expect(await give($, 'terminal', first, [{ words: 'a bird' }], 'back', `inbox:${first}:1:1`)).toBe('early') // nor another one of the same request
+  for (const element of ['open:AC-5', `inbox:${other}:No`, undefined]) {
+    aimed(element)
+    expect(await press(other)).toBe('early')
+  }
+  wait([first, other], 'z')
+  aimed(`inbox:${first}:No`)
+  keyed() // heard, and its time is not known yet
   expect(await yes(other)).toBe('early')
   expect(files).toEqual({})
-  wait([first, other], 'y')
-  aimed('open:AC-5')
-  keyed(now())
-  expect(await yes(other)).toBe('early')
-  wait([first, other], 'y')
-  aimed(`inbox:${other}:0:0`)
-  keyed(now())
-  expect(await yes(other)).toBe('sent')
-  const third = 'c'.repeat(32)
+  aimed(`inbox:${other}:Yes`)
+  expect(await press(other)).toBe('sent')
   wait([third], 'z')
   expect(await yes(third)).toBe('sent')
 })
@@ -1518,7 +1524,7 @@ test('answers that were taken back on one screen are not sent from another that 
   wait([id], 'x')
   expect(await give($, 'terminal', id, given, 'back')).toBe('kept')
   wait([id], 'x')
-  expect(await answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), answerOf(given), given, async () => true)).toBe('early')
+  expect(await answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), answerOf(given), given, 'x', async () => true)).toBe('early')
   expect(files).toEqual({})
 })
 
@@ -1545,4 +1551,16 @@ test('words not sent are in the field again after the request had no room', asyn
   const field = (await s.ui.findAll({ type: 'Input' }))[0]!
   expect((field.props as { value?: string }).value).toBe('half a')
   expect(field.key).not.toBe(at(0, 'words'))
+})
+
+test('a field that is away becomes another one once, and only on its own surface', () => {
+  const id = '9'.repeat(32)
+  typing('terminal', id, 0, 'half a')
+  typing('mobile', id, 0, 'b')
+  for (let i = 0; i < 3; i++) drawnField('mobile', id, false)
+  expect(fieldIn('terminal', id)).toMatchObject({ nth: 0, held: undefined })
+  expect(fieldIn('mobile', id)).toMatchObject({ nth: 1, held: 'b' })
+  for (let i = 0; i < 3; i++) drawnField('mobile', id, true)
+  drawnField('mobile', id, false)
+  expect(fieldIn('mobile', id)).toMatchObject({ nth: 2, held: 'b' })
 })

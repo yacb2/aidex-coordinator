@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { aimed, answer, begin, forget, give, givenTo, isTyping, keyed, look, merged, placed, pressedElsewhere, publicKeyOf, refill, show as showKey, shownWords, sighted, typing } from './inbox/coordinator'
+import { aimed, answer, begin, drawnField, fieldOf, forget, give, givenTo, isTyping, keyed, look, merged, placed, pressedElsewhere, publicKeyOf, refill, show as showKey, shownWords, sighted, typing } from './inbox/coordinator'
 import { NO, WORDS_ROWS, draw, isWords, sightOf } from './inbox/request'
 import type { Choice, Given } from './inbox/request'
 import { allowed, begun, checked, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
@@ -722,7 +722,10 @@ export const register: Register = on => {
   })
 
   on('ui.key', { requestId: PANE }, async ($, e, next) => {
-    if (e.action === 'abovePrompt:press' || e.key === 'return' || e.key === 'space') keyed(await $.clock.now())
+    if (e.action === 'abovePrompt:press' || e.key === 'return' || e.key === 'space') {
+      keyed()
+      keyed(await $.clock.now())
+    }
     return next(e)
   })
 
@@ -983,37 +986,37 @@ export const register: Register = on => {
     const inbox = asked.flatMap(({ raw, end }) => {
       const rowsLeft = room - top - 1
       const first = draw(raw, publicKeyOf(), inboxColumns, rowsLeft)
-      const { given, screen, field, held } = givenTo(first?.id ?? '')
+      const { given, screen } = givenTo(first?.id ?? '')
       const r = given.length > 0 ? draw(raw, publicKeyOf(), inboxColumns, rowsLeft, given) : first
       if (r === null) return []
       if (r.height > room - top) {
-        if (isTyping(e.surface, r.id)) refill(r.id)
+        drawnField(e.surface, r.id, false)
         if (end === '') unplaced.push(`${r.title}, ${r.lines.length} lines: answer it in its window.`)
         return []
       }
       top += r.height
       const isOpen = isAtTop && end === ''
-      if (!(isOpen && r.takesWords) && isTyping(e.surface, r.id)) refill(r.id) // its field is not drawn now
-      return [{ ...r, end, given, screen, field, held: held[e.surface], rowsLeft, choices: isOpen ? r.choices : [], takesWords: isOpen && r.takesWords }]
+      drawnField(e.surface, r.id, isOpen && r.takesWords)
+      return [{ ...r, end, given, screen, field: fieldOf(e.surface, r.id), rowsLeft, choices: isOpen ? r.choices : [], takesWords: isOpen && r.takesWords }]
     })
     if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(sightOf)]), now)
-    const NOT_COUNTED = 'This press did not count: the pane had just changed, a key was held down, an answer was on its way, or the keyboard was not moved to this request. Look at it, wait three seconds, go to the button with Tab or the arrows, and press again.'
-    const keep = async (r: (typeof inbox)[number], next: Given | 'back' | 'nothing', whyNot = '') => {
+    const NOT_COUNTED = 'This press did not count: the pane had just changed, a key was held down, an answer was on its way, or Enter fell on a button that you had not gone to. Look at it, wait three seconds and press again: a click, or Tab or the arrows to the button and Enter.'
+    const keep = async (r: (typeof inbox)[number], next: Given | 'back' | 'nothing', element: string | null, whyNot = '') => {
       const isFit = typeof next === 'string' || draw(r.raw, publicKeyOf(), inboxColumns, r.rowsLeft, [...r.given, next])?.choices.length !== 0
-      const did = await give($, e.surface, r.id, r.given, isFit ? next : 'nothing')
+      const did = await give($, e.surface, r.id, r.given, isFit ? next : 'nothing', element)
       if (did === 'early') $.ui.toast(NOT_COUNTED)
       else if (did === 'kept') $.ui.invalidate('ui.render')
       else if (!isFit) $.ui.toast('With this answer the request does not fit whole here: make the pane taller, write less, or answer it in its window.')
       else if (whyNot !== '') $.ui.toast(whyNot)
     }
-    const settle = async (r: (typeof inbox)[number], { send, said }: Extract<Choice, { send: string }>) => {
+    const settle = async (r: (typeof inbox)[number], { send, said }: Extract<Choice, { send: string }>, element: string) => {
       const folder = known?.inbox
       if (!folder) return
       const isOn = async () => {
         const self = await askAgain($)
         return self.kind === 'coordinator' && self.inbox === folder
       }
-      const did = await answer($, folder, e.surface, r.id, r.raw, send, r.given, isOn)
+      const did = await answer($, folder, e.surface, r.id, r.raw, send, r.given, element, isOn)
       if (did === 'early') $.ui.toast(NOT_COUNTED)
       else if (did === 'off') $.ui.toast('Answers from here were switched off, or the switch cannot be read: answer it in its window.')
       else {
@@ -1025,17 +1028,16 @@ export const register: Register = on => {
         $.clock.after(STOP_MS + 1_000, () => void apart($, refreshSessions($)))
       }
     }
-    const pressed = (r: (typeof inbox)[number], c: Choice) => {
-      if (r.takesWords && isTyping(e.surface, r.id)) return keep(r, 'nothing', 'There are words in the field that no Enter kept: press Enter there to answer with them, or take them out, and press again.')
-      return 'send' in c ? settle(r, c) : keep(r, 'give' in c ? c.give : 'back')
+    const pressed = (r: (typeof inbox)[number], c: Choice, element: string) => {
+      if (r.takesWords && isTyping(e.surface, r.id)) return keep(r, 'nothing', element, 'There are words in the field that no Enter kept: press Enter there to answer with them, or take them out, and press again.')
+      return 'send' in c ? settle(r, c, element) : keep(r, 'give' in c ? c.give : 'back', element)
     }
     const typed = async (r: (typeof inbox)[number], text: string) => {
       const words = text.trim()
       typing(e.surface, r.id, r.screen, text)
-      await (isWords(words) ? keep(r, { words }) : keep(r, 'nothing', words === '' ? '' : 'These words are too many for here: write less, or answer it in its window.'))
-      // Kept, or nothing was there. The field is gone: else the keyboard falls on what took its place, maybe of another request.
-      if (!isTyping(e.surface, r.id)) return void $.ui.focus({ requestId: PANE, key: `inbox:${r.id}:${givenTo(r.id).screen}:0` }).catch(() => {})
-      refill(r.id)
+      await (isWords(words) ? keep(r, { words }, null) : keep(r, 'nothing', null, words === '' ? '' : 'These words are too many for here: write less, or answer it in its window.'))
+      if (!isTyping(e.surface, r.id)) return // kept, or nothing was there
+      refill(e.surface, r.id)
       $.ui.invalidate('ui.render')
     }
     const hasTitle = inbox.length + unplaced.length > 0
@@ -1052,14 +1054,14 @@ export const register: Register = on => {
             ))}
             {r.choices.length > 0 && (
               <Box gap={r.isRow ? 1 : 0} flexDirection={r.isRow ? 'row' : 'column'}>
-                {r.choices.map((c, i) => (
-                  // By its place: an option may be called as a button of ours.
-                  <Button key={`inbox:${r.id}:${r.isRow ? c.label : `${r.screen}:${i}`}`} label={c.label} onPress={() => pressed(r, c)} />
-                ))}
+                {r.choices.map((c, i) => {
+                  const key = `inbox:${r.id}:${r.isRow ? c.label : `${r.screen}:${i}`}` // by its place: an option may be called as a button of ours
+                  return <Button key={key} label={c.label} onPress={() => pressed(r, c, key)} />
+                })}
               </Box>
             )}
             {r.takesWords && (
-              <Input key={`inbox:${r.id}:${r.screen}:words${r.field === 0 ? '' : r.field}`} value={r.held} rows={WORDS_ROWS} placeholder="Or in your own words, then Enter" onInput={text => typing(e.surface, r.id, r.screen, text)} onSubmit={text => typed(r, text)} />
+              <Input key={`inbox:${r.id}:${r.screen}:words${r.field.nth === 0 ? '' : r.field.nth}`} value={r.field.held} rows={WORDS_ROWS} placeholder="Or in your own words, then Enter" onInput={text => typing(e.surface, r.id, r.screen, text)} onSubmit={text => typed(r, text)} />
             )}
             {r.choices.length === 0 && r.end === '' && (
               <Box height={r.height - 1 - r.lines.length}>

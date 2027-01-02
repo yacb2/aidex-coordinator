@@ -22,30 +22,42 @@ let publicKey = ''
 let words = ''
 let pressedAt = 0 // the last press, whether it counted or not and whatever was drawn or hidden since
 let keyedAt = Number.NEGATIVE_INFINITY // the last Enter in the pane
-let aimedAt = '' // the request that the owner moved the keyboard to last; '' when it is anything else
+let aimedAt = '' // the element of the pane that the owner moved the keyboard to last
 let signing: { id: string; option: string; isTakenBack: boolean } | null = null // the answer that is on its way
 let lookedAt = 0
 let awakeAt = 0
 let seenAt = 0 // the last look that found the pane in sight; 0 when the last look did not
 const over = new Set<string>() // answered or gone: an id never comes back with another text
 /** What was chosen for the questions of a dialog and not sent yet, and which screen of it this is: no two screens with other answers have one number. */
-type Draft = { given: Given[]; screen: number; typed: Record<string, string>; field: number; held: Record<string, string> }
+type Draft = { given: Given[]; screen: number; fields: Record<string, Field> }
+/** The field of a question on one surface: the text in it, which field this is, what it began with, and that it is not drawn now. */
+type Field = { text: string; nth: number; held: string | undefined; isAway: boolean }
+const FIELD: Field = { text: '', nth: 0, held: undefined, isAway: false }
 const drafts = new Map<string, Draft>() // by request
 const places = new Map<string, { ids: string[]; layout: string; at: number; drawnAt: number }>() // by surface
 
 export const publicKeyOf = () => publicKey
 export const shownWords = () => words
-export const givenTo = (id: string): Draft => drafts.get(id) ?? { given: [], screen: 0, typed: {}, field: 0, held: {} }
+export const givenTo = (id: string): Draft => drafts.get(id) ?? { given: [], screen: 0, fields: {} }
+export const fieldOf = (surface: string, id: string) => givenTo(id).fields[surface] ?? FIELD
 /** What the field of a question holds on a surface that no Enter kept: nothing is sent from there beside it. */
 export function typing(surface: string, id: string, screen: number, text: string) {
   const was = givenTo(id)
-  if (screen === was.screen) drafts.set(id, { ...was, typed: { ...was.typed, [surface]: text } })
+  if (screen === was.screen) drafts.set(id, { ...was, fields: { ...was.fields, [surface]: { ...fieldOf(surface, id), text } } })
 }
-export const isTyping = (surface: string, id: string) => (givenTo(id).typed[surface] ?? '').trim() !== ''
+export const isTyping = (surface: string, id: string) => fieldOf(surface, id).text.trim() !== ''
 /** A terminal empties a field at each Enter, also one that was refused here, and when the pane goes: another field takes its place, with the words in it. */
-export function refill(id: string) {
+export function refill(surface: string, id: string, isAway = false) {
   const was = drafts.get(id)
-  if (was !== undefined && Object.keys(was.typed).length > 0) drafts.set(id, { ...was, field: was.field + 1, held: was.typed })
+  const field = fieldOf(surface, id)
+  if (was !== undefined && field.text !== '') drafts.set(id, { ...was, fields: { ...was.fields, [surface]: { text: field.text, nth: field.nth + 1, held: field.text, isAway } } })
+}
+/** Said at each drawing: a field that was away and comes back is another one, once. */
+export function drawnField(surface: string, id: string, isDrawn: boolean) {
+  const was = drafts.get(id)
+  const field = fieldOf(surface, id)
+  if (!isDrawn && !field.isAway) refill(surface, id, true)
+  else if (isDrawn && field.isAway && was !== undefined) drafts.set(id, { ...was, fields: { ...was.fields, [surface]: { ...field, isAway: false } } })
 }
 
 export async function begin() {
@@ -121,7 +133,7 @@ export function placed(surface: string, ids: string[], layout: string, now: numb
 /** The pane is not in sight any more: what was in which place was read by nobody since, so a press waits for the next drawing. */
 export function forget() {
   places.clear()
-  for (const id of drafts.keys()) refill(id)
+  for (const [id, { fields }] of drafts) for (const surface of Object.keys(fields)) drawnField(surface, id, false)
 }
 
 const isSeen = (now: number) => seenAt > 0 && now >= seenAt && now - seenAt <= SIGHT_MS
@@ -138,16 +150,18 @@ export function sighted(isShown: boolean, now: number): boolean {
 export const pressedElsewhere = (now: number) => void (pressedAt = now)
 
 /** The owner moved the keyboard to this element of the pane. When what has the keyboard goes, the engine hands it to what took its place and says
- *  nothing, so an Enter meant for one request would fall on the Yes of another: see `counted`. */
-export const aimed = (element: string | undefined) => void (aimedAt = /^inbox:([0-9a-f]{32}):/.exec(element ?? '')?.[1] ?? '')
-export const keyed = (now: number) => void (keyedAt = now)
+ *  nothing, so an Enter meant for one button would fall on another, maybe the Yes of another request: see `counted`. */
+export const aimed = (element = '') => void (aimedAt = element)
+/** An Enter in the pane; no time: it was heard, and the clock is being read. */
+export const keyed = (now = Number.POSITIVE_INFINITY) => void (keyedAt = now)
 
 /** Every press on a request passes here. The start of the lock of its place when it counts; null when the places had just changed, a key is held down,
- *  another answer is on its way, this one is over, or it is an Enter and the owner had not moved the keyboard to this request. A press that would answer `option` on a request whose other answer is on its way takes that back. */
-function counted(surface: string, id: string, option: string | null, now: number): number | null {
+ *  another answer is on its way, this one is over, or it is an Enter on a button (`element`) that the owner had not moved the keyboard to. A press that would answer `option` on a request whose other answer is on its way takes that back. */
+function counted(surface: string, id: string, option: string | null, element: string | null, now: number): number | null {
   const place = places.get(surface)
   const isHeld = now >= pressedAt && now - pressedAt < HELD_MS
-  const isAstray = now >= keyedAt && now - keyedAt < KEY_MS && aimedAt !== id
+  const isKey = keyedAt === Number.POSITIVE_INFINITY || (now >= keyedAt && now - keyedAt < KEY_MS)
+  const isAstray = element !== null && isKey && aimedAt !== element
   pressedAt = now
   if (signing !== null) {
     if (signing.id === id && signing.option !== option) signing.isTakenBack = true
@@ -158,21 +172,21 @@ function counted(surface: string, id: string, option: string | null, now: number
 
 /** Keeps what was chosen for the next question of a dialog, or takes the last one away (`back`). Nothing leaves this process, and the pane draws
  *  all of it before it can be sent. `nothing`: no choice of it can be kept, but it is a press like any other, for a key held down and for an
- *  answer on its way. `before`: what the pane showed when it was pressed. */
-export async function give($: EngineInterface, surface: string, id: string, before: Given[], next: Given | 'back' | 'nothing'): Promise<'kept' | 'early' | 'nothing'> {
-  const isCounted = counted(surface, id, null, await $.clock.now()) !== null
+ *  answer on its way. `before`: what the pane showed when it was pressed; `element`: the button, null for the field. */
+export async function give($: EngineInterface, surface: string, id: string, before: Given[], next: Given | 'back' | 'nothing', element: string | null = null): Promise<'kept' | 'early' | 'nothing'> {
+  const isCounted = counted(surface, id, null, element, await $.clock.now()) !== null
   const { given, screen } = givenTo(id)
   if (!isCounted || JSON.stringify(given) !== JSON.stringify(before)) return 'early'
   if (next === 'nothing') return 'nothing'
-  drafts.set(id, { given: next === 'back' ? before.slice(0, -1) : [...before, next], screen: screen + 1, typed: {}, field: 0, held: {} })
+  drafts.set(id, { given: next === 'back' ? before.slice(0, -1) : [...before, next], screen: screen + 1, fields: {} })
   return 'kept'
 }
 
 /** Signs the text that was drawn over the button. `early`: the press did not count (`counted`).
  *  Another button of the same request takes back an answer that is still on its way, from any screen.
  *  `before`: the choices that this screen showed. `off`: the switch is off by now. */
-export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, before: Given[], isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
-  const at = counted(surface, id, option, await $.clock.now())
+export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, before: Given[], element: string, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
+  const at = counted(surface, id, option, element, await $.clock.now())
   if (at === null || key === null || JSON.stringify(givenTo(id).given) !== JSON.stringify(before)) return 'early'
   const mine = { id, option, isTakenBack: false }
   signing = mine
