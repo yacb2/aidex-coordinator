@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
-import { begin, give, givenTo, look, placed, publicKeyOf, sighted } from '../../hooks/inbox/coordinator'
+import { begin, give, givenTo, isTyping, look, placed, publicKeyOf, sighted, typing } from '../../hooks/inbox/coordinator'
 import { answerOf, isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
 import type { Request } from '../../hooks/inbox/request'
 import { EVENTS, NOW, PANE, report, screen, session, start, swept, world } from './world'
@@ -1398,4 +1398,53 @@ test('a choice counts only over the answers that its screen showed, and goes wit
   }
   expect(all).toEqual([])
   expect(givenTo(ID).given).toEqual([])
+})
+
+test('a key held down on a row of the board answers nothing above it', async ($, on) => {
+  const c = await asks($, on, { tool: 'AskUserQuestion', input: { questions } })
+  c.w.sweep = swept(session('AC-5', { asks: [{ group: 'owner', text: 'NEEDS-OWNER: look', at: NOW }] }))
+  for (let i = 0; i < 12; i++) await c.ready()
+  let s = await c.ready()
+  const t0 = c.clock.now()
+  await s.ui.press({ key: 'open:AC-5' })
+  await pass(c.clock, 1700)
+  s = await screen($)
+  expect(c.clock.now() - t0).toBeLessThan(2400)
+  await s.ui.press({ key: at(0, 0) })
+  expect(sent(c.w)).toBe(undefined)
+  await (await c.ready()).ui.press({ key: at(0, 0) })
+  expect(sent(c.w)).not.toBe(undefined)
+})
+
+test('words that an Enter did not keep still hold the options, until the field is emptied', async ($, on) => {
+  const { w, ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions } })
+  await (await ready()).ui.input({ key: at(0, 'words'), text: 'only if '.repeat(300) })
+  await (await ready()).ui.press({ key: at(0, 0) })
+  expect(sent(w)).toBe(undefined)
+  await (await ready()).ui.input({ key: at(0, 'words'), text: '' }) // an Enter in an empty field is enough
+  await (await ready()).ui.press({ key: at(0, 0) })
+  expect(sent(w)).not.toBe(undefined)
+})
+
+test('words in the field of one screen are not forgotten for what is typed on another', () => {
+  typing('terminal', ID, 'only if')
+  typing('mobile', ID, 'x')
+  typing('mobile', ID, '')
+  expect([isTyping('terminal', ID), isTyping('mobile', ID)]).toEqual([true, false])
+  typing('terminal', ID, ' ')
+  expect(isTyping('terminal', ID)).toBe(false)
+})
+
+test('a question that is drawn late over one of the same shape starts the lock anew', async ($, on) => {
+  const same = ['Delete a?', 'Delete b?', 'Delete c?'].map(question => ({ question, options: [{ label: 'Yes' }, { label: 'No' }] }))
+  const { clock, ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions: same } })
+  await (await ready()).ui.press({ key: at(0, 0) })
+  const ui = (await ready()).ui
+  await ui.press({ key: at(1, 0) })
+  placed('terminal', [ID], 'not drawn yet', clock.now())
+  const text = async () => (await screen($)).text
+  expect(await text()).toContain('question 3 of 3')
+  await pass(clock, 1000)
+  await (await screen($)).ui.press({ key: at(2, 0) })
+  expect(await text()).toContain('question 3 of 3')
 })

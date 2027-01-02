@@ -26,15 +26,19 @@ let awakeAt = 0
 let seenAt = 0 // the last look that found the pane in sight; 0 when the last look did not
 const over = new Set<string>() // answered or gone: an id never comes back with another text
 /** What was chosen for the questions of a dialog and not sent yet, and which screen of it this is: no two screens with other answers have one number. */
-type Draft = { given: Given[]; screen: number; isTyped: boolean }
+type Draft = { given: Given[]; screen: number; typedOn: string[] }
 const drafts = new Map<string, Draft>() // by request
 const places = new Map<string, { ids: string[]; layout: string; at: number; drawnAt: number }>() // by surface
 
 export const publicKeyOf = () => publicKey
 export const shownWords = () => words
-export const givenTo = (id: string): Draft => drafts.get(id) ?? { given: [], screen: 0, isTyped: false }
-/** Words are in the field of a question, and no Enter kept them yet. */
-export const typing = (id: string, text: string) => void drafts.set(id, { ...givenTo(id), isTyped: text.trim() !== '' })
+export const givenTo = (id: string): Draft => drafts.get(id) ?? { given: [], screen: 0, typedOn: [] }
+/** What the field of a question holds on a surface that no Enter kept: nothing is sent from there beside it. */
+export function typing(surface: string, id: string, text: string) {
+  const was = givenTo(id)
+  drafts.set(id, { ...was, typedOn: [...was.typedOn.filter(s => s !== surface), ...(text.trim() === '' ? [] : [surface])] })
+}
+export const isTyping = (surface: string, id: string) => givenTo(id).typedOn.includes(surface)
 
 export async function begin() {
   key = newKey()
@@ -119,7 +123,10 @@ export function sighted(isShown: boolean, now: number): boolean {
   return isShown && !isSame
 }
 
-/** Every press passes here. The start of the lock of its place when it counts; null when the places had just changed, a key is held down,
+/** A press of anything else that is drawn. A key held down on it may come to a button of a request when the focus moves. */
+export const pressedElsewhere = (now: number) => void (pressedAt = now)
+
+/** Every press on a request passes here. The start of the lock of its place when it counts; null when the places had just changed, a key is held down,
  *  another answer is on its way, or this one is over. A press that would answer `option` on a request whose other answer is on its way takes that back. */
 function counted(surface: string, id: string, option: string | null, now: number): number | null {
   const place = places.get(surface)
@@ -140,7 +147,7 @@ export async function give($: EngineInterface, surface: string, id: string, befo
   const { given, screen } = givenTo(id)
   if (!isCounted || JSON.stringify(given) !== JSON.stringify(before)) return 'early'
   if (next === 'nothing') return 'nothing'
-  drafts.set(id, { given: next === 'back' ? before.slice(0, -1) : [...before, next], screen: screen + 1, isTyped: false })
+  drafts.set(id, { given: next === 'back' ? before.slice(0, -1) : [...before, next], screen: screen + 1, typedOn: [] })
   return 'kept'
 }
 

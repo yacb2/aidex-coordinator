@@ -3,7 +3,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { answer, begin, forget, give, givenTo, look, merged, placed, publicKeyOf, show as showKey, shownWords, sighted, typing } from './inbox/coordinator'
+import { answer, begin, forget, give, givenTo, isTyping, look, merged, placed, pressedElsewhere, publicKeyOf, show as showKey, shownWords, sighted, typing } from './inbox/coordinator'
 import { NO, WORDS_ROWS, draw, isWords } from './inbox/request'
 import type { Choice, Given } from './inbox/request'
 import { allowed, begun, checked, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
@@ -710,6 +710,11 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('ui.press', { plugin: '*' }, async ($, e, next) => {
+    if (known?.kind === 'coordinator' && known.inbox && !e.element.startsWith('inbox:')) pressedElsewhere(await $.clock.now())
+    return next(e)
+  })
+
   on('ui.close', { id: PANE }, ($, e, next) => {
     forget()
     return next(e)
@@ -1008,12 +1013,12 @@ export const register: Register = on => {
       }
     }
     const pressed = (r: (typeof inbox)[number], c: Choice) => {
-      if (r.takesWords && givenTo(r.id).isTyped) return keep(r, 'nothing', 'There are words in the field that no Enter kept: press Enter there to answer with them, or take them out, and press again.')
+      if (r.takesWords && isTyping(e.surface, r.id)) return keep(r, 'nothing', 'There are words in the field that no Enter kept: press Enter there to answer with them, or take them out and press Enter in the empty field, and press again.')
       return 'send' in c ? settle(r, c) : keep(r, 'give' in c ? c.give : 'back')
     }
     const typed = (r: (typeof inbox)[number], text: string) => {
       const words = text.trim()
-      typing(r.id, '') // whether the field keeps a text that was refused is not known here
+      typing(e.surface, r.id, text) // the field may still hold what is refused here
       return isWords(words) ? keep(r, { words }) : keep(r, 'nothing', words === '' ? '' : 'These words are too many for here: write less, or answer it in its window.')
     }
     const hasTitle = inbox.length + unplaced.length > 0
@@ -1037,7 +1042,7 @@ export const register: Register = on => {
               </Box>
             )}
             {r.takesWords && (
-              <Input key={`inbox:${r.id}:${r.screen}:words`} rows={WORDS_ROWS} placeholder="Or in your own words, then Enter" onInput={text => typing(r.id, text)} onSubmit={text => typed(r, text)} />
+              <Input key={`inbox:${r.id}:${r.screen}:words`} rows={WORDS_ROWS} placeholder="Or in your own words, then Enter" onInput={text => typing(e.surface, r.id, text)} onSubmit={text => typed(r, text)} />
             )}
             {r.choices.length === 0 && r.end === '' && (
               <Box height={r.height - 1 - r.lines.length}>
