@@ -74,7 +74,7 @@ all of that name share one folder.
 
 ## Answers from the coordinator
 
-Off unless the profile has `"inbox": true`. Then each permission dialog and each question with one choice of a worker is also drawn on top of the
+Off unless the profile has `"inbox": true`. Then each permission dialog and each dialog of questions of a worker is also drawn on top of the
 coordinator's pane, whole: the session, its folder, the tool and every field. The owner answers it there or in the worker's window; the first answer counts.
 
 - **Buttons only on what can be read.** The requests stand fixed on top, and the rest of the pane scrolls under them. One that does not
@@ -84,6 +84,9 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   same request takes back an answer that is still on its way. A request that goes leaves its place empty for 10
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.
+- **A dialog of several questions** is asked one question at a time. Each choice stays in the pane, `Back` takes the last one away, and at the end all the
+  questions stand there with their answers over one button that sends them together. The owner's own words go in the field under the options, for that
+  question alone; they are drawn whole before anything is sent. When all of it would not fit at the end, there are no buttons from the start.
 - **What a hook of yours asks** says so on a line that begins with `!`, with its reason or that it is not known. It is asked
   each time, also for a step that the owner has approved in a list. What a plugin above this one asks may have no such line.
 - **The answer is signed** (Ed25519, `hooks/inbox/noble-ed25519`) with a key that is only in the memory of the coordinator's module, over the exact text
@@ -98,7 +101,7 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   too; one that was already open keeps its file until it ends. Switching it on reaches the sessions that begin after it.
 - **Known limits:** a tab that was in front for less than a quarter of a second is not noticed, nor a pane that moves sideways at the same size. With
   the pane behind another tab in the terminal, it takes no press from another screen either. Whether the terminal's own window is in front is not known: a click that brings it forward may press what is there.
-- **Only in the worker's window:** a plan, a question with more than one choice or with fields that the pane does not draw, a tool of an MCP server with a
+- **Only in the worker's window:** a plan, a question where several options can be ticked or with fields that the pane does not draw, a No with a reason, a tool of an MCP server with a
   field whose name has other signs than letters, digits, `_`, `.` and `-`, or has "hook" in it, and more than three requests of one session. A hook of yours that denies or blocks has the last word.
 - **A No stops the turn of the worker**, as in its window: no step after it runs until somebody writes to that session, or a command that
   it had left in the background ends: Claude Code then starts a turn there. A No to a subagent stops the subagent alone, so it leaves no row. The pane
@@ -112,7 +115,8 @@ The requests are in `tmp/coordinator-inbox` in Claude Code's folder.
 
 ### Several steps with one Yes
 
-Workers are told this at their start, only with the switch on. There is no list of permissions, and nothing here answers for the owner. A worker puts the steps of one job in one question: each exact command on a line of
+Workers are told at their start, only with the switch on, to put every question to the owner in a dialog, because one in text has nothing to press here,
+and how to ask for the steps of one job. There is no list of permissions, and nothing here answers for the owner. A worker puts the steps of one job in one question: each exact command on a line of
 its own, numbered, with "Yes, these N steps" and "No". With auto mode, that answer is the owner's word for those commands, and its check lets them run. What
 is not in the question, and what a hook asks for, is asked by itself. It is auto mode that compares, and a judgement can fail: it is no lock.
 

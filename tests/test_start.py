@@ -253,7 +253,7 @@ class Start(unittest.TestCase):
             self.assertIn("NEEDS-OWNER", core)
         self.profile({**PROFILE, "inbox": True})
         core = self.start("AC-1", "1")["core"]  # its last steps are limits too: none is cut
-        self.assertTrue(core.rstrip().endswith("never word a step around it."), core[-200:])
+        self.assertTrue(core.rstrip().endswith("never word around it."), core[-200:])
         self.profile({**PROFILE, "event_names": {"NEEDS-OWNER": "NEEDS-ROBIN"}})
         core = self.start("AC-1", "1")["core"]
         self.assertIn("NEEDS-ROBIN", core)
@@ -269,6 +269,7 @@ class Start(unittest.TestCase):
             self.profile(PROFILE if value is None else {**PROFILE, "inbox": value})
             core = self.start("AC-1", "1")["core"]
             self.assertEqual(words in core, is_there, value)
+            self.assertEqual("only with `AskUserQuestion`" in core, is_there, value)  # a question in text has nothing to press in the pane
             self.assertNotIn("{{", core)
             self.assertNotIn("[cut here", core)
             self.assertNotIn(words, self.start("tower")["core"])
