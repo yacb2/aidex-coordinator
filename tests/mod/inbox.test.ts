@@ -1486,7 +1486,7 @@ async function alone() {
 test('an Enter counts only on the button that the owner moved the keyboard to, a click on any', async () => {
   const [first, other, third] = ['f', 'b', 'c'].map(c => c.repeat(32)) as [string, string, string]
   const { $, files, wait, now } = await alone()
-  const yes = (id: string) => answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), YES, [], `inbox:${id}:Yes`, async () => true)
+  const yes = (id: string) => answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), YES, [], `inbox:${id}:Yes`, false, async () => true)
   const press = async (id: string) => {
     wait([first, other], `${now()}`)
     keyed(now())
@@ -1524,7 +1524,7 @@ test('answers that were taken back on one screen are not sent from another that 
   wait([id], 'x')
   expect(await give($, 'terminal', id, given, 'back')).toBe('kept')
   wait([id], 'x')
-  expect(await answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), answerOf(given), given, 'x', async () => true)).toBe('early')
+  expect(await answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), answerOf(given), given, 'x', false, async () => true)).toBe('early')
   expect(files).toEqual({})
 })
 
@@ -1581,4 +1581,22 @@ test('words that were taken out do not come back, and what is typed last is what
   typing('terminal', id, 0, 'ab')
   awayAndBack('abc')
   expect(fieldIn('terminal', id)).toMatchObject({ text: 'abc', held: 'abc' })
+})
+
+test('with the keyboard in the pane, no press that sends at once counts on a button that the owner had not gone to', async ($, on) => {
+  const { clock, w, key } = await coordinator($, on)
+  w.files[file()] = raw(key)
+  for (let i = 0; i < 2; i++) await pass(clock)
+  const press = async (isFocused: boolean) => {
+    const { ui } = await view($, 40, { props: { isFocused } })
+    w.files[file()] = raw(key)
+    delete w.times[file()]
+    for (let i = 0; i < 3; i++) await pass(clock)
+    await ui.press({ key: `inbox:${ID}:${YES}` })
+    await ui.unmount()
+    return sent(w) !== undefined
+  }
+  expect(await press(true)).toBe(false) // no key was heard, and it may have been one
+  expect(JSON.stringify(w)).toContain('press Esc')
+  expect(await press(false)).toBe(true)
 })

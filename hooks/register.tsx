@@ -1016,8 +1016,10 @@ export const register: Register = on => {
         const self = await askAgain($)
         return self.kind === 'coordinator' && self.inbox === folder
       }
-      const did = await answer($, folder, e.surface, r.id, r.raw, send, r.given, element, isOn)
-      if (did === 'early') $.ui.toast(NOT_COUNTED)
+      // What was chosen or written before is drawn whole over its button, and it is his: only a press that sends at once asks for more.
+      const isAtOnce = e.surface === 'terminal' && e.props.isFocused && r.given.length === 0
+      const did = await answer($, folder, e.surface, r.id, r.raw, send, r.given, element, isAtOnce, isOn)
+      if (did === 'early') $.ui.toast(isAtOnce ? 'This press did not count. The keyboard is in this pane, and a click cannot be told from an Enter: press Esc and click again, or go to the button with Tab or the arrows and press Enter.' : NOT_COUNTED)
       else if (did === 'off') $.ui.toast('Answers from here were switched off, or the switch cannot be read: answer it in its window.')
       else {
         const at = await $.clock.now()

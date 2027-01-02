@@ -157,10 +157,10 @@ export const keyed = (now = Number.POSITIVE_INFINITY) => void (keyedAt = now)
 
 /** Every press on a request passes here. The start of the lock of its place when it counts; null when the places had just changed, a key is held down,
  *  another answer is on its way, this one is over, or it is an Enter on a button (`element`) that the owner had not moved the keyboard to. A press that would answer `option` on a request whose other answer is on its way takes that back. */
-function counted(surface: string, id: string, option: string | null, element: string | null, now: number): number | null {
+function counted(surface: string, id: string, option: string | null, element: string | null, hasKeyboard: boolean, now: number): number | null {
   const place = places.get(surface)
   const isHeld = now >= pressedAt && now - pressedAt < HELD_MS
-  const isKey = keyedAt === Number.POSITIVE_INFINITY || (now >= keyedAt && now - keyedAt < KEY_MS)
+  const isKey = hasKeyboard || keyedAt === Number.POSITIVE_INFINITY || (now >= keyedAt && now - keyedAt < KEY_MS)
   const isAstray = element !== null && isKey && aimedAt !== element
   pressedAt = now
   if (signing !== null) {
@@ -174,7 +174,7 @@ function counted(surface: string, id: string, option: string | null, element: st
  *  all of it before it can be sent. `nothing`: no choice of it can be kept, but it is a press like any other, for a key held down and for an
  *  answer on its way. `before`: what the pane showed when it was pressed; `element`: the button, null for the field. */
 export async function give($: EngineInterface, surface: string, id: string, before: Given[], next: Given | 'back' | 'nothing', element: string | null = null): Promise<'kept' | 'early' | 'nothing'> {
-  const isCounted = counted(surface, id, null, element, await $.clock.now()) !== null
+  const isCounted = counted(surface, id, null, element, false, await $.clock.now()) !== null
   const { given, screen } = givenTo(id)
   if (!isCounted || JSON.stringify(given) !== JSON.stringify(before)) return 'early'
   if (next === 'nothing') return 'nothing'
@@ -184,9 +184,9 @@ export async function give($: EngineInterface, surface: string, id: string, befo
 
 /** Signs the text that was drawn over the button. `early`: the press did not count (`counted`).
  *  Another button of the same request takes back an answer that is still on its way, from any screen.
- *  `before`: the choices that this screen showed. `off`: the switch is off by now. */
-export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, before: Given[], element: string, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
-  const at = counted(surface, id, option, element, await $.clock.now())
+ *  `before`: the choices that this screen showed. `hasKeyboard`: the keyboard is in the pane, so this may be an Enter that was not heard as one. `off`: the switch is off by now. */
+export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, before: Given[], element: string, hasKeyboard: boolean, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
+  const at = counted(surface, id, option, element, hasKeyboard, await $.clock.now())
   if (at === null || key === null || JSON.stringify(givenTo(id).given) !== JSON.stringify(before)) return 'early'
   const mine = { id, option, isTakenBack: false }
   signing = mine
