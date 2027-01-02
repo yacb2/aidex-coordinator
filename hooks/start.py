@@ -17,7 +17,7 @@ import coordinator_profile as prof  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PANEL = """- **Where a dialog of a worker is answered: on top of your pane**, here, by {{owner}} alone. This goes before every text that says "in its window".
   You cannot see those buttons, so whenever a worker has or may have a dialog open, say "on top of this pane; if it has no buttons there, in
-  the window of <worker>". Never answer one, and never carry an answer. An OWNER-TURN that only repeats such an answer needs no word from you."""
+  the window of <worker>". Never answer one, and never carry an answer to one. An OWNER-TURN that only repeats such an answer needs no word from you."""
 EXTRA = {"coordinator": "core-extra.md", "worker": "worker-extra.md", "named": "session.md"}
 
 

@@ -10,6 +10,7 @@ const JUMP_MS = 5_000 // between two looks: the computer slept, and the files of
 const GONE_MS = 600_000 // a file that nobody took away
 const SETTLE_MS = 1_500 // a press sooner after a drawing with other places was meant for what was there before
 const HELD_MS = 2_500 // after any press, that no key held down answers twice, or the next request: the first repeat of a key held down comes up to 1.8 s later on macOS
+const KEY_MS = 1_000 // a press that comes this soon after an Enter in the pane is that Enter, else a click
 const SIGHT_MS = 1_000 // the pane is looked for four times a second: an older look says nothing about now
 const MOST = 20
 const MOST_OF_ONE = 3
@@ -20,6 +21,8 @@ let key: Uint8Array | null = null
 let publicKey = ''
 let words = ''
 let pressedAt = 0 // the last press, whether it counted or not and whatever was drawn or hidden since
+let keyedAt = Number.NEGATIVE_INFINITY // the last Enter in the pane
+let aimedAt = '' // the request that the owner moved the keyboard to last; '' when it is anything else
 let signing: { id: string; option: string; isTakenBack: boolean } | null = null // the answer that is on its way
 let lookedAt = 0
 let awakeAt = 0
@@ -34,9 +37,9 @@ export const publicKeyOf = () => publicKey
 export const shownWords = () => words
 export const givenTo = (id: string): Draft => drafts.get(id) ?? { given: [], screen: 0, typed: {}, field: 0, held: {} }
 /** What the field of a question holds on a surface that no Enter kept: nothing is sent from there beside it. */
-export function typing(surface: string, id: string, text: string) {
+export function typing(surface: string, id: string, screen: number, text: string) {
   const was = givenTo(id)
-  drafts.set(id, { ...was, typed: { ...was.typed, [surface]: text } })
+  if (screen === was.screen) drafts.set(id, { ...was, typed: { ...was.typed, [surface]: text } })
 }
 export const isTyping = (surface: string, id: string) => (givenTo(id).typed[surface] ?? '').trim() !== ''
 /** A terminal empties a field at each Enter, also one that was refused here, and when the pane goes: another field takes its place, with the words in it. */
@@ -134,17 +137,23 @@ export function sighted(isShown: boolean, now: number): boolean {
 /** A press of anything else that is drawn. A key held down on it may come to a button of a request when the focus moves. */
 export const pressedElsewhere = (now: number) => void (pressedAt = now)
 
+/** The owner moved the keyboard to this element of the pane. When what has the keyboard goes, the engine hands it to what took its place and says
+ *  nothing, so an Enter meant for one request would fall on the Yes of another: see `counted`. */
+export const aimed = (element: string | undefined) => void (aimedAt = /^inbox:([0-9a-f]{32}):/.exec(element ?? '')?.[1] ?? '')
+export const keyed = (now: number) => void (keyedAt = now)
+
 /** Every press on a request passes here. The start of the lock of its place when it counts; null when the places had just changed, a key is held down,
- *  another answer is on its way, or this one is over. A press that would answer `option` on a request whose other answer is on its way takes that back. */
+ *  another answer is on its way, this one is over, or it is an Enter and the owner had not moved the keyboard to this request. A press that would answer `option` on a request whose other answer is on its way takes that back. */
 function counted(surface: string, id: string, option: string | null, now: number): number | null {
   const place = places.get(surface)
   const isHeld = now >= pressedAt && now - pressedAt < HELD_MS
+  const isAstray = now >= keyedAt && now - keyedAt < KEY_MS && aimedAt !== id
   pressedAt = now
   if (signing !== null) {
     if (signing.id === id && signing.option !== option) signing.isTakenBack = true
     return null
   }
-  return isHeld || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS ? null : place.at
+  return isHeld || isAstray || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS ? null : place.at
 }
 
 /** Keeps what was chosen for the next question of a dialog, or takes the last one away (`back`). Nothing leaves this process, and the pane draws
@@ -161,10 +170,10 @@ export async function give($: EngineInterface, surface: string, id: string, befo
 
 /** Signs the text that was drawn over the button. `early`: the press did not count (`counted`).
  *  Another button of the same request takes back an answer that is still on its way, from any screen.
- *  `off`: the switch is off by now. */
-export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
+ *  `before`: the choices that this screen showed. `off`: the switch is off by now. */
+export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, before: Given[], isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
   const at = counted(surface, id, option, await $.clock.now())
-  if (at === null || key === null) return 'early'
+  if (at === null || key === null || JSON.stringify(givenTo(id).given) !== JSON.stringify(before)) return 'early'
   const mine = { id, option, isTakenBack: false }
   signing = mine
   try {

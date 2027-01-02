@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
-import { begin, give, givenTo, isTyping, look, placed, publicKeyOf, sighted, typing } from '../../hooks/inbox/coordinator'
+import { aimed, answer, begin, give, givenTo, isTyping, keyed, look, placed, publicKeyOf, sighted, typing } from '../../hooks/inbox/coordinator'
 import { answerOf, isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
 import type { Request } from '../../hooks/inbox/request'
 import { EVENTS, NOW, PANE, report, screen, session, start, swept, world } from './world'
@@ -1458,10 +1458,91 @@ test('words that an Enter did not keep still hold the options, until the field i
 })
 
 test('words in the field of one screen are not forgotten for what is typed on another', () => {
-  typing('terminal', ID, 'only if')
-  typing('mobile', ID, 'x')
-  typing('mobile', ID, '')
+  typing('terminal', ID, 0, 'only if')
+  typing('mobile', ID, 0, 'x')
+  typing('mobile', ID, 0, '')
   expect([isTyping('terminal', ID), isTyping('mobile', ID)]).toEqual([true, false])
-  typing('terminal', ID, ' ')
+  typing('terminal', ID, 0, ' ')
   expect(isTyping('terminal', ID)).toBe(false)
+})
+
+/** The module alone: the harness raises no key. */
+let hour = NOW
+async function alone() {
+  await begin()
+  let now = (hour += 3_600_000)
+  const files: Record<string, string> = {}
+  const $ = { clock: { now: async () => now }, fs: { write: async (path: string, text: string) => void (files[path] = text) } } as never
+  const wait = (ids: string[], layout: string, ms = 3000) => {
+    for (const end = now + ms; now < end; now += 250) {
+      sighted(true, now)
+      placed('terminal', ids, layout, now)
+    }
+    sighted(true, now)
+  }
+  return { $, files, wait, now: () => now }
+}
+
+test('an Enter counts only on the request that the owner moved the keyboard to, a click on any', async () => {
+  const first = 'f'.repeat(32)
+  const other = 'b'.repeat(32)
+  const { $, files, wait, now } = await alone()
+  const yes = (id: string) => answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), YES, [], async () => true)
+  wait([first, other], 'x')
+  aimed(`inbox:${first}:0:words`)
+  keyed(now())
+  expect(await give($, 'terminal', first, [], { words: 'a bird' })).toBe('kept')
+  wait([first, other], 'y') // the field is gone, and the keyboard fell on the Yes of the other one (seen live)
+  keyed(now())
+  expect(await yes(other)).toBe('early')
+  expect(files).toEqual({})
+  wait([first, other], 'y')
+  aimed('open:AC-5')
+  keyed(now())
+  expect(await yes(other)).toBe('early')
+  wait([first, other], 'y')
+  aimed(`inbox:${other}:0:0`)
+  keyed(now())
+  expect(await yes(other)).toBe('sent')
+  const third = 'c'.repeat(32)
+  wait([third], 'z')
+  expect(await yes(third)).toBe('sent')
+})
+
+test('answers that were taken back on one screen are not sent from another that still shows them', async () => {
+  const { $, files, wait } = await alone()
+  const id = 'd'.repeat(32)
+  const given = [{ pick: 'A' }]
+  wait([id], 'x')
+  expect(await give($, 'terminal', id, [], given[0]!)).toBe('kept')
+  wait([id], 'x')
+  expect(await give($, 'terminal', id, given, 'back')).toBe('kept')
+  wait([id], 'x')
+  expect(await answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), answerOf(given), given, async () => true)).toBe('early')
+  expect(files).toEqual({})
+})
+
+test('what is typed in the field of a question before does not count for this one', async () => {
+  const { $, wait } = await alone()
+  const id = 'e'.repeat(32)
+  wait([id], 'x')
+  await give($, 'terminal', id, [], { pick: 'A' })
+  typing('terminal', id, 0, 'late')
+  expect(isTyping('terminal', id)).toBe(false)
+  typing('terminal', id, 1, 'now')
+  expect(isTyping('terminal', id)).toBe(true)
+})
+
+test('words not sent are in the field again after the request had no room', async ($, on) => {
+  const { ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions } })
+  let s = await ready()
+  await s.ui.input({ key: await fieldOf(s), text: 'half a', kind: 'change' })
+  await s.ui.unmount()
+  const small = await view($, 12)
+  expect(small.text).toContain('answer it in its window')
+  await small.ui.unmount()
+  s = await ready()
+  const field = (await s.ui.findAll({ type: 'Input' }))[0]!
+  expect((field.props as { value?: string }).value).toBe('half a')
+  expect(field.key).not.toBe(at(0, 'words'))
 })

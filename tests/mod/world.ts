@@ -242,7 +242,7 @@ export const PANE = {
 const mounted = new WeakMap<Engine, { unmount: () => Promise<unknown> }>()
 
 export async function screen($: Engine) {
-  await mounted.get($)?.unmount()
+  await mounted.get($)?.unmount().catch(() => {}) // a test may have done it
   const ui = await $.ui.mount(PANE)
   mounted.set($, ui)
   const text = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
