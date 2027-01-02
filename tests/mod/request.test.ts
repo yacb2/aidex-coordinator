@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { answerOf, answersIn, draw, isSigned, newId, newKey, plain, publicOf, questionsOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
+import { answerOf, answersIn, draw, isSigned, newId, newKey, plain, publicOf, questionsOf, rawOf, sightOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
 import type { Given } from '../../hooks/inbox/request'
 
 const KEY = 'ab'.repeat(32)
@@ -166,4 +166,13 @@ test('two questions with one text, or more than four, are not taken: an answer c
   expect(taken('a', 'b', 'c', 'd', 'e')).toBe(false)
   expect(taken('__proto__')).toBe(true)
   expect(Object.entries(answersIn(questionsOf('AskUserQuestion', { questions: [q('__proto__')] })!, '[{"pick":"A"}]')!)).toEqual([['__proto__', 'A']])
+})
+
+test('two questions of one shape are two sights, so that the lock starts anew between them', () => {
+  const raw = request({}, { tool: 'AskUserQuestion', input: { questions: ['a', 'b', 'c'].map(x => ({ question: `Delete ${x}?`, options: [{ label: 'Yes' }, { label: 'No' }] })) } })
+  const [b, c] = [[{ pick: 'No' }], [{ pick: 'No' }, { pick: 'No' }]].map(given => drawn(raw, 74, 20, given)!)
+  expect(b!.options).toEqual(c!.options)
+  expect(b!.lines).toHaveLength(c!.lines.length)
+  expect(sightOf(b!)).not.toEqual(sightOf(c!))
+  expect(sightOf(b!)).toEqual(sightOf(drawn(raw, 74, 20, [{ pick: 'No' }])!))
 })

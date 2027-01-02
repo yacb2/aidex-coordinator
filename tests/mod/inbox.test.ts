@@ -1434,17 +1434,3 @@ test('words in the field of one screen are not forgotten for what is typed on an
   typing('terminal', ID, ' ')
   expect(isTyping('terminal', ID)).toBe(false)
 })
-
-test('a question that is drawn late over one of the same shape starts the lock anew', async ($, on) => {
-  const same = ['Delete a?', 'Delete b?', 'Delete c?'].map(question => ({ question, options: [{ label: 'Yes' }, { label: 'No' }] }))
-  const { clock, ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions: same } })
-  await (await ready()).ui.press({ key: at(0, 0) })
-  const ui = (await ready()).ui
-  await ui.press({ key: at(1, 0) })
-  placed('terminal', [ID], 'not drawn yet', clock.now())
-  const text = async () => (await screen($)).text
-  expect(await text()).toContain('question 3 of 3')
-  await pass(clock, 1000)
-  await (await screen($)).ui.press({ key: at(2, 0) })
-  expect(await text()).toContain('question 3 of 3')
-})

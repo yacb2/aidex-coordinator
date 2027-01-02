@@ -4,7 +4,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import { answer, begin, forget, give, givenTo, isTyping, look, merged, placed, pressedElsewhere, publicKeyOf, show as showKey, shownWords, sighted, typing } from './inbox/coordinator'
-import { NO, WORDS_ROWS, draw, isWords } from './inbox/request'
+import { NO, WORDS_ROWS, draw, isWords, sightOf } from './inbox/request'
 import type { Choice, Given } from './inbox/request'
 import { allowed, begun, checked, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, STOP_MS, age, applyDay, applyNo, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
@@ -983,7 +983,7 @@ export const register: Register = on => {
       const isOpen = isAtTop && end === ''
       return [{ ...r, end, given, screen, rowsLeft, choices: isOpen ? r.choices : [], takesWords: isOpen && r.takesWords }]
     })
-    if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines, r.choices.map(c => c.label)])]), now)
+    if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(sightOf)]), now)
     const NOT_COUNTED = 'This press did not count: the pane had just changed, a key was held down, or an answer was on its way. Look at it, wait three seconds and press again.'
     const keep = async (r: (typeof inbox)[number], next: Given | 'back' | 'nothing', whyNot = '') => {
       const isFit = typeof next === 'string' || draw(r.raw, publicKeyOf(), inboxColumns, r.rowsLeft, [...r.given, next])?.choices.length !== 0

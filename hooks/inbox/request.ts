@@ -156,3 +156,6 @@ export function draw(raw: string, publicKey: string, width: number, rowsLeft: nu
   const isOpen = isWhole && r.key === publicKey
   return { id: r.id, raw, session: r.session, key: r.key, title, lines, choices: isOpen ? choices : [], isRow: q === null, takesWords: isOpen && takesWords, height: lines.length + controls + 1 }
 }
+
+/** What a press is meant for: two screens of one shape with another text are two, or the lock would not start anew between them. */
+export const sightOf = (d: Pick<Drawn, 'id' | 'lines' | 'choices'>) => [d.id, d.lines, d.choices.map(c => c.label)]
