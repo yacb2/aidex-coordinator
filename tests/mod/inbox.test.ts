@@ -1564,3 +1564,21 @@ test('a field that is away becomes another one once, and only on its own surface
   drawnField('mobile', id, false)
   expect(fieldIn('mobile', id)).toMatchObject({ nth: 2, held: 'b' })
 })
+
+test('words that were taken out do not come back, and what is typed last is what comes back', () => {
+  const id = '8'.repeat(32)
+  const awayAndBack = (late?: string) => {
+    drawnField('terminal', id, false)
+    if (late !== undefined) typing('terminal', id, 0, late)
+    drawnField('terminal', id, true)
+  }
+  typing('terminal', id, 0, 'only after Monday')
+  awayAndBack()
+  typing('terminal', id, 0, '')
+  awayAndBack()
+  expect(fieldIn('terminal', id).held).toBe('')
+  expect(isTyping('terminal', id)).toBe(false)
+  typing('terminal', id, 0, 'ab')
+  awayAndBack('abc')
+  expect(fieldIn('terminal', id)).toMatchObject({ text: 'abc', held: 'abc' })
+})

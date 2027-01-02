@@ -50,14 +50,14 @@ export const isTyping = (surface: string, id: string) => fieldOf(surface, id).te
 export function refill(surface: string, id: string, isAway = false) {
   const was = drafts.get(id)
   const field = fieldOf(surface, id)
-  if (was !== undefined && field.text !== '') drafts.set(id, { ...was, fields: { ...was.fields, [surface]: { text: field.text, nth: field.nth + 1, held: field.text, isAway } } })
+  if (was !== undefined && (field.text !== '' || field.held)) drafts.set(id, { ...was, fields: { ...was.fields, [surface]: { text: field.text, nth: field.nth + 1, held: field.text, isAway } } })
 }
 /** Said at each drawing: a field that was away and comes back is another one, once. */
 export function drawnField(surface: string, id: string, isDrawn: boolean) {
   const was = drafts.get(id)
   const field = fieldOf(surface, id)
   if (!isDrawn && !field.isAway) refill(surface, id, true)
-  else if (isDrawn && field.isAway && was !== undefined) drafts.set(id, { ...was, fields: { ...was.fields, [surface]: { ...field, isAway: false } } })
+  else if (isDrawn && field.isAway && was !== undefined) drafts.set(id, { ...was, fields: { ...was.fields, [surface]: { ...field, held: field.text, isAway: false } } })
 }
 
 export async function begin() {

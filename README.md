@@ -81,7 +81,7 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   fit there whole is only named, to be answered in its window. A press counts only 1.5 seconds
   after what is there was drawn there; that time starts anew when the pane comes back from behind another tab, from being closed or from a sleep of the
   computer, and, on a screen that is not the terminal, when it is drawn after a pause as long. A press counts only 2.5 seconds after the one before, so a key held down answers nothing more. In the terminal, an Enter
-  counts only on the button that the owner went to with Tab or the arrows, each time anew: when a button goes, the keyboard falls on what took its place. Another button of the
+  counts only on the button that the owner went to with Tab or the arrows, and each new screen asks for that again: when a button goes, the keyboard falls on what took its place. Another button of the
   same request takes back an answer that is still on its way. A request that goes leaves its place empty for 10
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.
@@ -101,7 +101,7 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   there does nothing any more, so the pane says what was sent, not what came of it.
 - **The switch is read again** at each press that sends and at each dialog of a worker: switched off, no press counts and no other dialog is written, in open sessions
   too; one that was already open keeps its file until it ends. Switching it on reaches the sessions that begin after it.
-- **Known limits:** an Enter that Claude Code reads together with other keys, or under a heavy load, may not be told from a click. a tab that was in front for less than a quarter of a second is not noticed, nor a pane that moves sideways at the same size. With
+- **Known limits:** an Enter that Claude Code reads together with other keys, or under a heavy load, may not be told from a click. A tab that was in front for less than a quarter of a second is not noticed, nor a pane that moves sideways at the same size. With
   the pane behind another tab in the terminal, it takes no press from another screen either. Whether the terminal's own window is in front is not known: a click that brings it forward may press what is there.
 - **Only in the worker's window:** a plan, a question where several options can be ticked or with fields that the pane does not draw, a No with a reason, a tool of an MCP server with a
   field whose name has other signs than letters, digits, `_`, `.` and `-`, or has "hook" in it, and more than three requests of one session. A hook of yours that denies or blocks has the last word.
