@@ -3,8 +3,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { answer, begin, forget, look, merged, placed, publicKeyOf, show as showKey, shownWords, sighted } from './inbox/coordinator'
-import { NO, draw } from './inbox/request'
+import { answer, begin, forget, give, givenTo, look, merged, placed, publicKeyOf, show as showKey, shownWords, sighted } from './inbox/coordinator'
+import { NO, draw, isWords } from './inbox/request'
+import type { Choice, Given } from './inbox/request'
 import { allowed, begun, checked, connect, endWaits, ended, waitForAnswer } from './inbox/worker'
 import { DAY_STALE_MS, EMPTY, LINE_GROUPS, STOP_MS, age, applyDay, applyNo, applyReport, applyRows, applyStatus, applySweep, asksOf, freeOf, keptOf, restore, tags, view } from './pane/board'
 import type { Entry, Going, Kind, Progress, Section } from './pane/board'
@@ -768,7 +769,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
     const b = await read($, board)
     const missed = await read($, unreached)
     const now = await $.clock.now()
@@ -962,35 +963,55 @@ export const register: Register = on => {
     const isAtTop = e.surface === 'terminal' || offset === 0 // the others scroll the whole tree
     let top = 2
     const unplaced: string[] = []
+    const inboxColumns = e.props.bodyColumns - 3
     const inbox = asked.flatMap(({ raw, end }) => {
-      const r = draw(raw, publicKeyOf(), e.props.bodyColumns - 3, bodyRows)
+      const first = draw(raw, publicKeyOf(), inboxColumns, bodyRows)
+      const given = first === null ? [] : givenTo(first.id)
+      const r = given.length > 0 ? draw(raw, publicKeyOf(), inboxColumns, bodyRows, given) : first
       if (r === null) return []
-      if (top + r.lines.length + 2 > room) {
+      const rowsLeft = room - top - 1
+      if (r.height > room - top) {
         if (end === '') unplaced.push(`${r.title}, ${r.lines.length} lines: answer it in its window.`)
         return []
       }
-      top += r.lines.length + 2
-      return [{ ...r, end, options: isAtTop && end === '' ? r.options : [] }]
+      top += r.height
+      const isOpen = isAtTop && end === ''
+      return [{ ...r, end, given, rowsLeft, choices: isOpen ? r.choices : [], takesWords: isOpen && r.takesWords }]
     })
-    if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines.length, r.options])]), now)
-    const settle = async (r: (typeof inbox)[number], option: string) => {
+    if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(r => [r.id, r.lines, r.choices.map(c => c.label)])]), now)
+    const NOT_COUNTED = 'This press did not count: the pane had just changed, a key was held down, or an answer was on its way. Look at it, wait three seconds and press again.'
+    const keep = async (r: (typeof inbox)[number], next: Given | null) => {
+      if (next !== null && draw(r.raw, publicKeyOf(), inboxColumns, r.rowsLeft, [...r.given, next])?.choices.length === 0) {
+        $.ui.toast('With this answer the request does not fit whole here: make the pane taller, write less, or answer it in its window.')
+        return
+      }
+      if ((await give($, e.surface, r.id, r.given, next)) === 'early') $.ui.toast(NOT_COUNTED)
+      else $.ui.invalidate('ui.render')
+    }
+    const settle = async (r: (typeof inbox)[number], { send, said }: Extract<Choice, { send: string }>) => {
       const folder = known?.inbox
       if (!folder) return
       const isOn = async () => {
         const self = await askAgain($)
         return self.kind === 'coordinator' && self.inbox === folder
       }
-      const did = await answer($, folder, e.surface, r.id, r.raw, option, isOn)
-      if (did === 'early') $.ui.toast('This press did not count: the pane had just changed, a key was held down, or an answer was on its way. Look at it, wait three seconds and press again.')
+      const did = await answer($, folder, e.surface, r.id, r.raw, send, isOn)
+      if (did === 'early') $.ui.toast(NOT_COUNTED)
       else if (did === 'off') $.ui.toast('Answers from here were switched off, or the switch cannot be read: answer it in its window.')
       else {
         const at = await $.clock.now()
-        await update($, requests, all => all.map(a => (a.raw === r.raw ? { ...a, end: `Sent: ${option}`, endedAt: at } : a)))
-        if (option !== NO) return
+        await update($, requests, all => all.map(a => (a.raw === r.raw ? { ...a, end: `Sent: ${said}`, endedAt: at } : a)))
+        if (send !== NO) return
         await update($, board, (b: Board) => applyNo(b, r.raw, at))
         await remember($)
         $.clock.after(STOP_MS + 1_000, () => void apart($, refreshSessions($)))
       }
+    }
+    const pressed = (r: (typeof inbox)[number], c: Choice) => ('send' in c ? settle(r, c) : keep(r, 'give' in c ? c.give : null))
+    const typed = (r: (typeof inbox)[number], text: string) => {
+      const words = text.trim()
+      if (isWords(words)) return keep(r, { words })
+      if (words !== '') $.ui.toast('These words are too many for here: write less, or answer it in its window.')
     }
     const hasTitle = inbox.length + unplaced.length > 0
     const inboxRows = known?.inbox && (
@@ -1001,19 +1022,24 @@ export const register: Register = on => {
         )}
         {inbox.map(r => (
           <Box flexDirection="column" marginBottom={1} paddingLeft={1}>
-            {r.lines.map((line, i) => (
-              <Text wrap="truncate-end" dimColor={r.end !== ''}>{r.end === '' ? line : i === 0 ? r.end : ' '}</Text>
+            {(r.end === '' ? r.lines : Array.from({ length: r.height - 1 }, (_, i) => (i === 0 ? r.end : ' '))).map(line => (
+              <Text wrap="truncate-end" dimColor={r.end !== ''}>{line}</Text>
             ))}
-            {r.options.length > 0 ? (
-              <Box gap={1}>
-                {r.options.map(option => (
-                  <Button key={`inbox:${r.id}:${option}`} label={option} onPress={() => settle(r, option)} />
+            {r.choices.length > 0 && (
+              <Box gap={r.isRow ? 1 : 0} flexDirection={r.isRow ? 'row' : 'column'}>
+                {r.choices.map((c, i) => (
+                  // By its place: an option may be called as a button of ours.
+                  <Button key={`inbox:${r.id}:${r.isRow ? c.label : `${r.given.length}:${i}`}`} label={c.label} onPress={() => pressed(r, c)} />
                 ))}
               </Box>
-            ) : (
-              <Text color="warning" wrap="truncate-end">
-                {r.end !== '' ? ' ' : r.key === publicKeyOf() ? isAtTop ? 'No buttons for this one: answer it in its window.' : 'Scroll to the top to answer it.' : 'Not connected: answer it in its window.'}
-              </Text>
+            )}
+            {r.takesWords && <Input key={`inbox:${r.id}:${r.given.length}:words`} placeholder="Or your own words, then Enter: nothing is sent yet" onSubmit={text => typed(r, text)} />}
+            {r.choices.length === 0 && r.end === '' && (
+              <Box height={r.height - 1 - r.lines.length}>
+                <Text color="warning" wrap="truncate-end">
+                  {r.key === publicKeyOf() ? isAtTop ? 'No buttons for this one: answer it in its window.' : 'Scroll to the top to answer it.' : 'Not connected: answer it in its window.'}
+                </Text>
+              </Box>
             )}
           </Box>
         ))}

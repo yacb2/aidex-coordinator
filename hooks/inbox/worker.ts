@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import { NO, YES, isSigned, isTaken, newId, newKey, publicOf, questionOf, rawOf, unhex, wordsOf } from './request'
+import { NO, YES, answersIn, isSigned, isTaken, newId, newKey, publicOf, questionsOf, rawOf, unhex, wordsOf } from './request'
 
 const POLL_S = '0.4'
 const BEATS = 5 // polls between two signs that this session still waits
@@ -110,8 +110,11 @@ export async function endWaits($: EngineInterface, agent: string) {
 }
 
 function decided(tool: string, input: Record<string, unknown>, answer: string): Decision | null {
-  const q = questionOf(tool, input)
-  if (q) return q.options.some(o => o.label === answer) ? { behavior: 'allow', updatedInput: { questions: input.questions, answers: { [q.question]: answer } } } : null
+  const all = questionsOf(tool, input)
+  if (all) {
+    const answers = answersIn(all, answer)
+    return answers && { behavior: 'allow', updatedInput: { questions: input.questions, answers } }
+  }
   if (answer === YES) return { behavior: 'allow' }
   // As a No in its window: the turn stops, so nothing that was to come after this call goes on by itself.
   return answer === NO ? { behavior: 'deny', message: 'The owner said No in the coordinator.', interrupt: true } : null

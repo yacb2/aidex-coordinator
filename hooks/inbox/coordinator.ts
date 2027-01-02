@@ -2,6 +2,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Asked } from '../../types'
 import { draw, newKey, publicOf, sign, wordsOf } from './request'
+import type { Given } from './request'
 
 const STALE_MS = 10_000 // a worker writes its request again every two seconds while it waits
 const PLACE_MS = 10_000 // an empty place at the end stays this long, so that a new request does not take it at once
@@ -24,10 +25,12 @@ let lookedAt = 0
 let awakeAt = 0
 let seenAt = 0 // the last look that found the pane in sight; 0 when the last look did not
 const over = new Set<string>() // answered or gone: an id never comes back with another text
+const drafts = new Map<string, Given[]>() // what was chosen for the questions of a dialog and not sent yet, by request
 const places = new Map<string, { ids: string[]; layout: string; at: number; drawnAt: number }>() // by surface
 
 export const publicKeyOf = () => publicKey
 export const shownWords = () => words
+export const givenTo = (id: string): Given[] => drafts.get(id) ?? []
 
 export async function begin() {
   key = newKey()
@@ -83,6 +86,7 @@ export async function look($: EngineInterface, folder: string, before: Asked[]):
     if (all.filter(a => a.end === '' && headOf(a.raw).session === session).length < MOST_OF_ONE) all.push({ raw, end: '', endedAt: 0 })
   }
   all = trimmed(all, now)
+  for (const id of drafts.keys()) if (!all.some(a => headOf(a.raw).id === id)) drafts.delete(id)
   return all.length === before.length && all.every((a, i) => a.raw === before[i]!.raw && a.end === before[i]!.end) ? before : all
 }
 
@@ -111,20 +115,33 @@ export function sighted(isShown: boolean, now: number): boolean {
   return isShown && !isSame
 }
 
-/** Signs the text that was drawn over the button. `early`: the places had just changed, or another answer is on its way, or this one is over.
- *  Another button of the same request takes back an answer that is still on its way, from any screen.
- *  `off`: the switch is off by now. */
-export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
-  const now = await $.clock.now()
+/** Every press passes here. The start of the lock of its place when it counts; null when the places had just changed, a key is held down,
+ *  another answer is on its way, or this one is over. A press that would answer `option` on a request whose other answer is on its way takes that back. */
+function counted(surface: string, id: string, option: string | null, now: number): number | null {
   const place = places.get(surface)
   const isHeld = now >= pressedAt && now - pressedAt < HELD_MS
   pressedAt = now
   if (signing !== null) {
     if (signing.id === id && signing.option !== option) signing.isTakenBack = true
-    return 'early'
+    return null
   }
-  if (isHeld || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS) return 'early'
-  const { at } = place
+  return isHeld || key === null || over.has(id) || place === undefined || !isSeen(now) || now < place.at || now - place.at < SETTLE_MS ? null : place.at
+}
+
+/** Keeps what was chosen for the next question of a dialog, or takes the last one away (null). Nothing leaves this process, and the pane draws
+ *  all of it before it can be sent. `before`: what the pane showed when it was pressed. */
+export async function give($: EngineInterface, surface: string, id: string, before: Given[], next: Given | null): Promise<'kept' | 'early'> {
+  if (counted(surface, id, null, await $.clock.now()) === null || JSON.stringify(givenTo(id)) !== JSON.stringify(before)) return 'early'
+  drafts.set(id, next === null ? before.slice(0, -1) : [...before, next])
+  return 'kept'
+}
+
+/** Signs the text that was drawn over the button. `early`: the press did not count (`counted`).
+ *  Another button of the same request takes back an answer that is still on its way, from any screen.
+ *  `off`: the switch is off by now. */
+export async function answer($: EngineInterface, folder: string, surface: string, id: string, raw: string, option: string, isOn: () => Promise<boolean>): Promise<'sent' | 'early' | 'off'> {
+  const at = counted(surface, id, option, await $.clock.now())
+  if (at === null || key === null) return 'early'
   const mine = { id, option, isTakenBack: false }
   signing = mine
   try {

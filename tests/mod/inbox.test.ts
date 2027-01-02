@@ -3,7 +3,7 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import { begin, look, publicKeyOf } from '../../hooks/inbox/coordinator'
-import { isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
+import { answerOf, isSigned, newKey, publicOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
 import type { Request } from '../../hooks/inbox/request'
 import { EVENTS, NOW, PANE, report, screen, session, start, swept, world } from './world'
 
@@ -747,7 +747,7 @@ test('after a sleep of an hour nothing that still waits is taken away', async ()
 })
 
 /** The owner says No in the pane to a request of AC-12, whose session the sweep lists as `more` says from then on. */
-async function saidNo($: Engine, on: On, more: Record<string, unknown> = {}, request: Partial<Request> = {}, option = 'No') {
+async function saidNo($: Engine, on: On, more: Record<string, unknown> = {}, request: Partial<Request> = {}, option = 'No', button = option) {
   const out = await coordinator($, on)
   const lists = (now: Record<string, unknown>) => void (out.w.sweep = swept(session('AC-12', { id: SESSION, ...now })))
   lists({ status: 'waiting', waitingFor: 'permission' })
@@ -755,7 +755,7 @@ async function saidNo($: Engine, on: On, more: Record<string, unknown> = {}, req
   await pass(out.clock)
   const { ui } = await screen($)
   await pass(out.clock, 2000)
-  await ui.press({ key: `inbox:${ID}:${option}` })
+  await ui.press({ key: `inbox:${ID}:${button}` })
   expect(JSON.parse(out.w.files[`${F}/answers/${ID}.json`]!).answer).toBe(option)
   delete out.w.files[file()]
   lists(more)
@@ -844,7 +844,7 @@ test('a sweep that began before the No was heard there takes nothing away', asyn
 })
 
 test('the option No of a question leaves no row: its turn goes on', async ($, on) => {
-  const { clock } = await saidNo($, on, {}, { tool: 'AskUserQuestion', input: { questions: [{ question: 'Go?', header: 'Go', multiSelect: false, options: [{ label: 'Go on', description: '' }, { label: 'No', description: '' }] }] } })
+  const { clock } = await saidNo($, on, {}, { tool: 'AskUserQuestion', input: { questions: [{ question: 'Go?', header: 'Go', multiSelect: false, options: [{ label: 'Go on', description: '' }, { label: 'No', description: '' }] }] } }, answerOf([{ pick: 'No' }]), '0:1')
   await pass(clock, 12_000)
   expect((await screen($)).text).not.toContain(STOPPED)
 })
@@ -969,7 +969,18 @@ test('a No denies, and stops the turn as a No in its window does', async ($, on)
 })
 
 test('the option of a question is its answer', async ($, on) => {
-  expect((await settled(await connected($, on), $, 'B', question)).decision).toEqual({ behavior: 'allow', updatedInput: { questions, answers: { 'Which?': 'B' } } })
+  expect((await settled(await connected($, on), $, answerOf([{ pick: 'B' }]), question)).decision).toEqual({ behavior: 'allow', updatedInput: { questions, answers: { 'Which?': 'B' } } })
+})
+
+const both = [...questions, { question: 'And?', options: [{ label: 'C' }] }]
+test('several questions are answered together, each with its own, and words of his own go whole', async ($, on) => {
+  const words = 'not now: first "the other"\nthen this'
+  const got = await settled(await connected($, on), $, answerOf([{ pick: 'A' }, { words }]), { tool_name: 'AskUserQuestion', tool_input: { questions: both } })
+  expect(got.decision).toEqual({ behavior: 'allow', updatedInput: { questions: both, answers: { 'Which?': 'A', 'And?': words } } })
+})
+
+test('an answer to one of two questions answers nothing', async ($, on) => {
+  expect(await settled(await connected($, on), $, answerOf([{ pick: 'A' }]), { tool_name: 'AskUserQuestion', tool_input: { questions: both } })).toEqual({})
 })
 
 test('a text that is no option of the question answers nothing', async ($, on) => {
@@ -1166,4 +1177,110 @@ test('other words than those of the coordinator connect nothing, and a new need 
   }
   await endTurn($, clock)
   expect(w.asked).toHaveLength(2) // nothing needed him in that turn
+})
+
+const ASKED = { tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }, { question: 'And?', options: [{ label: 'C' }, { label: 'Back' }] }] } }
+const at = (step: number, i: number | string) => `inbox:${ID}:${step}:${i}`
+const sent = (w: { files: Record<string, string> }) => w.files[`${F}/answers/${ID}.json`]
+async function asks($: Engine, on: On, more: Partial<Request> = ASKED) {
+  const c = await coordinator($, on)
+  const asked = raw(c.key, more)
+  c.w.files[file()] = asked
+  await pass(c.clock)
+  /** What is there, once the lock of a press is over; the worker goes on waiting. */
+  const ready = async () => {
+    for (let i = 0; i < 3; i++) {
+      c.w.files[file()] = asked
+      delete c.w.times[file()]
+      await pass(c.clock)
+      if (i === 0) await screen($)
+    }
+    return screen($)
+  }
+  await screen($)
+  return { ...c, asked, ready }
+}
+
+test('each question of a dialog is chosen in the pane, and only the last press sends, all of them signed together', async ($, on) => {
+  const { w, key, asked, ready } = await asks($, on)
+  let s = await ready()
+  expect(s.text).toContain('question 1 of 2: Which?')
+  await s.ui.press({ key: at(0, 1) })
+  s = await ready()
+  expect(s.text).toContain('question 2 of 2: And?')
+  expect(s.text).not.toContain('Which?')
+  await s.ui.input({ key: at(1, 'words'), text: '  no, D instead\nand soon ' })
+  s = await ready()
+  expect(s.text).toContain('| YOUR ANSWER: B')
+  expect(s.text).toContain('| YOUR WORDS: no, D instead\n+ and soon')
+  expect(sent(w)).toBe(undefined)
+  await s.ui.press({ key: at(2, 0) })
+  const out = JSON.parse(sent(w)!)
+  expect(out.answer).toBe(answerOf([{ pick: 'B' }, { words: 'no, D instead\nand soon' }]))
+  expect(await isSigned(key, asked, out.answer, out.mark)).toBe(true)
+  s = await screen($)
+  expect(s.text).toContain('Sent: 2 answers')
+  expect(s.text).not.toContain('YOUR WORDS')
+})
+
+test('Back takes the last answer away, and an option that is called Back is an option', async ($, on) => {
+  const { w, ready } = await asks($, on)
+  await (await ready()).ui.press({ key: at(0, 0) })
+  await (await ready()).ui.press({ key: at(1, 1) })
+  let s = await ready()
+  expect(s.text).toContain('| YOUR ANSWER: Back')
+  await s.ui.press({ key: at(2, 1) })
+  s = await ready()
+  expect(s.text).toContain('question 2 of 2')
+  await s.ui.press({ key: at(1, 2) })
+  expect((await ready()).text).toContain('question 1 of 2')
+  expect(sent(w)).toBe(undefined)
+})
+
+test('a key held down chooses for one question only, and sends nothing', async ($, on) => {
+  const { w, clock, ready } = await asks($, on)
+  await (await ready()).ui.press({ key: at(0, 0) })
+  for (let i = 0; i < 30; i++) {
+    await pass(clock, 200)
+    const s = await screen($)
+    expect(s.text).toContain('question 2 of 2')
+    await s.ui.press({ key: at(1, 0) })
+  }
+  expect((await screen($)).text).toContain('question 2 of 2')
+  expect(sent(w)).toBe(undefined)
+})
+
+test('words for a question alone are shown before they are sent', async ($, on) => {
+  const { w, ready } = await asks($, on, { tool: 'AskUserQuestion', input: { questions } })
+  let s = await ready()
+  await s.ui.input({ key: at(0, 'words'), text: 'Neither' })
+  expect(sent(w)).toBe(undefined)
+  s = await ready()
+  expect(s.text).toContain('| YOUR WORDS: Neither')
+  await s.ui.press({ key: at(1, 0) })
+  expect(JSON.parse(sent(w)!).answer).toBe(answerOf([{ words: 'Neither' }]))
+})
+
+test('empty words choose nothing, and words that do not fit whole are not kept', async ($, on) => {
+  const { w, ready } = await asks($, on)
+  for (const text of ['  ', 'x'.repeat(2001), 'a\n'.repeat(60) + 'a']) {
+    const s = await ready()
+    await s.ui.input({ key: at(0, 'words'), text })
+    expect((await ready()).text).toContain('question 1 of 2')
+  }
+  expect(w.toasts).toHaveLength(2)
+})
+
+test('a press on another button takes back the answers that are on their way', async ($, on) => {
+  const { w, clock, ready } = await asks($, on)
+  await (await ready()).ui.press({ key: at(0, 0) })
+  await (await ready()).ui.press({ key: at(1, 0) })
+  const s = await ready()
+  w.whoWaits = 2000 // the switch is read before anything is signed
+  const first = s.ui.press({ key: at(2, 0) })
+  await clock.settle()
+  const second = s.ui.press({ key: at(2, 1) })
+  await pass(clock, 3000)
+  await Promise.all([first, second])
+  expect(sent(w)).toBe(undefined)
 })

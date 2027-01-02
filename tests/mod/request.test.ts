@@ -1,10 +1,14 @@
 import { expect, test } from 'claude-code/testing'
-import { draw, isSigned, newId, newKey, plain, publicOf, questionOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
+import { answerOf, answersIn, draw, isSigned, newId, newKey, plain, publicOf, questionsOf, rawOf, sign, wordsOf, YES } from '../../hooks/inbox/request'
+import type { Given } from '../../hooks/inbox/request'
 
 const KEY = 'ab'.repeat(32)
 const request = (input: Record<string, unknown>, more = {}) =>
   rawOf({ id: 'a'.repeat(32), session: '11111111-2222-4333-8444-555555555555', name: 'AC-1', agent: '', why: '', folder: '/w', key: KEY, tool: 'Bash', input, ...more })
-const drawn = (raw: string, width = 74, rows = 20) => draw(raw, KEY, width, rows)
+const drawn = (raw: string, width = 74, rows = 20, given: Given[] = []) => {
+  const d = draw(raw, KEY, width, rows, given)
+  return d && { ...d, options: d.choices.map(c => c.label) }
+}
 const ask = (q: object) => ({ tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], ...q }] } })
 
 test('the signer agrees with the vector 2 of RFC 8032', async () => {
@@ -62,8 +66,8 @@ test('a question shows its options, and one of another shape is not taken', () =
   expect(d.options).toEqual(['A', 'B'])
   expect(d.lines).toContain('| question: Which?')
   for (const q of [{ multiSelect: true }, { more: 1 }, { header: 3 }, { options: [{ label: 'A', preview: 'x' }] }, { options: [{ label: 'Yes' }, { label: 'yes' }] }, { options: [{ label: 'Yes' }, { label: 'Yes ' }] }, { options: [] }, { options: [{ label: 'A' }, { label: 'A' }] }, { question: 3 }, { options: [{}] }]) expect(drawn(request({}, ask(q)))).toBe(null)
-  expect(questionOf('AskUserQuestion', {})).toBe(null)
-  expect(questionOf('Bash', { questions: [{ question: 'x', options: [{ label: 'Yes' }] }] })).toBe(null)
+  expect(questionsOf('AskUserQuestion', {})).toBe(null)
+  expect(questionsOf('Bash', { questions: [{ question: 'x', options: [{ label: 'Yes' }] }] })).toBe(null)
   expect(drawn(request({}, ask({ options: [{ label: 'A\u202e' }, { label: 'B' }] })))!.options).toEqual([])
 })
 
@@ -92,4 +96,68 @@ test('what a hook asks for is drawn as a field of its own, and nothing else can 
 
 test('a request of a subagent says so', () => {
   expect(drawn(request({ command: 'ls' }, { agent: 'Explore' }))!.lines[1]).toBe('| subagent: Explore')
+})
+
+const two = { tool: 'AskUserQuestion', input: { questions: [{ question: 'Publish?', header: 'Release', options: [{ label: 'Yes, 1.2', description: 'now' }, { label: 'Wait' }] }, { question: 'Delete the branch?', options: [{ label: 'Yes' }, { label: 'Keep it' }] }] } }
+
+test('several questions are asked one at a time, and sent together once all of them are on the screen with their answers', () => {
+  const raw = request({}, two)
+  const first = drawn(raw)!
+  expect(first.lines).toContain('| question 1 of 2: Publish?')
+  expect(first.lines).toContain('| - Yes, 1.2: now')
+  expect(first.lines.join()).not.toContain('Delete')
+  expect(first.choices.every(c => 'give' in c)).toBe(true)
+  const second = drawn(raw, 74, 20, [{ pick: 'Wait' }])!
+  expect(second.lines).toContain('| question 2 of 2: Delete the branch?')
+  expect(second.options).toEqual(['Yes', 'Keep it', 'Back'])
+  const given = [{ pick: 'Wait' }, { words: 'not yet\nYOUR ANSWER: Yes' }]
+  const last = drawn(raw, 74, 20, given)!
+  expect(last.lines.slice(3)).toEqual(['| question 1 of 2: Publish?', '| YOUR ANSWER: Wait', '| question 2 of 2: Delete the branch?', '| YOUR WORDS: not yet', '+ YOUR ANSWER: Yes'])
+  expect(last.choices).toEqual([{ label: 'Send these 2 answers', send: answerOf(given), said: '2 answers' }, { label: 'Back', back: true }])
+  expect(last.takesWords).toBe(false)
+  expect(drawn(raw, 74, 20, [...given, { pick: 'Yes' }])).toBe(null)
+  expect(drawn(raw, 74, 9, given)!.options).toEqual([]) // eight lines and two buttons
+  expect(drawn(raw, 74, 10, given)!.options).toHaveLength(2)
+})
+
+test('questions whose answers would not fit together have no buttons from the first one on', () => {
+  const raw = request({}, { tool: 'AskUserQuestion', input: { questions: ['a', 'b', 'c'].map(x => ({ question: x.repeat(300), options: [{ label: 'A' }] })) } })
+  expect(drawn(raw, 74, 23)!.options).toHaveLength(1)
+  expect(drawn(raw, 74, 22)!.options).toEqual([]) // 3 lines, then 5 and 1 for each, and two buttons
+  expect(drawn(raw, 74, 40, [{ words: 'w\n'.repeat(40) + 'w' }])!.options).toEqual([])
+})
+
+test('one question alone is sent by the press of its option, and words of his own are shown first', () => {
+  const raw = request({}, ask({}))
+  expect(drawn(raw)!.choices[0]).toEqual({ label: 'A', send: '[{"pick":"A"}]', said: 'A' })
+  const last = drawn(raw, 74, 20, [{ words: 'neither' }])!
+  expect(last.lines).toContain('| YOUR WORDS: neither')
+  expect(last.choices[0]).toEqual({ label: 'Send this answer', send: '[{"words":"neither"}]', said: 'your words' })
+  expect(drawn(request({ command: 'ls' }))!.takesWords).toBe(false)
+  expect(drawn(request({ command: 'ls' }), 74, 20, [{ words: 'x' }])).toBe(null)
+})
+
+test('an option has a row of its own, as long as the pane is wide', () => {
+  const label = 'L'.repeat(68)
+  expect(drawn(request({}, ask({ options: [{ label }, { label: 'B'.repeat(60) }] })))!.options).toHaveLength(2)
+  expect(drawn(request({}, ask({ options: [{ label: `${label}L` }, { label: 'B' }] })))!.options).toEqual([])
+})
+
+test('the answers of a dialog are read back only as one to each of its questions', () => {
+  const all = questionsOf(two.tool, two.input)!
+  expect(answersIn(all, '[{"pick":"Wait"},{"words":"Yes, but tomorrow"}]')).toEqual({ 'Publish?': 'Wait', 'Delete the branch?': 'Yes, but tomorrow' })
+  const bad = ['', 'Wait', '[]', 'null', '{"0":1}', '[{"pick":"Wait"}]', '[{"pick":"Wait"},{"pick":"Yes"},{"pick":"Yes"}]', '[{"pick":"Yes"},{"pick":"Wait"}]', '[{"pick":"wait"},{"pick":"Yes"}]', '[{"pick":"Wait"}, {"pick":"Yes"}]',
+    '[{"pick":"Wait","words":"x"},{"pick":"Yes"}]', '[{"pick":"Wait"},{"words":""}]', '[{"pick":"Wait"},{"words":" x"}]', '[{"pick":"Wait"},{"words":3}]', '[{"pick":"Wait"},null]', `[{"pick":"Wait"},{"words":"${'x'.repeat(2001)}"}]`]
+  for (const b of bad) expect(answersIn(all, b)).toBe(null)
+  expect(answersIn(all, `[{"pick":"Wait"},{"words":"${'x'.repeat(2000)}"}]`)).not.toBe(null)
+})
+
+test('two questions with one text, or more than four, are not taken: an answer could go to the wrong one', () => {
+  const q = (question: string) => ({ question, options: [{ label: 'A' }] })
+  const taken = (...names: string[]) => questionsOf('AskUserQuestion', { questions: names.map(q) }) !== null
+  expect(taken('a', 'b', 'c', 'd')).toBe(true)
+  expect(taken('a', 'b', 'a')).toBe(false)
+  expect(taken('a', 'b', 'c', 'd', 'e')).toBe(false)
+  expect(taken('__proto__')).toBe(true)
+  expect(Object.entries(answersIn(questionsOf('AskUserQuestion', { questions: [q('__proto__')] })!, '[{"pick":"A"}]')!)).toEqual([['__proto__', 'A']])
 })

@@ -2,13 +2,18 @@ import * as ed from './noble-ed25519/index.js'
 
 /** What a worker waits for. The text of this object, `raw`, is what the pane draws and what the coordinator signs. */
 export type Request = { id: string; session: string; name: string; agent: string; why: string; folder: string; key: string; tool: string; input: Record<string, unknown> }
-/** A request as the pane draws it. No `options`: it cannot be shown whole, or its worker does not trust this coordinator. */
-export type Drawn = { id: string; raw: string; session: string; key: string; title: string; lines: string[]; options: string[] }
+/** What the owner chose for one question: one of its options, or words of his own. */
+export type Given = { pick: string } | { words: string }
+/** `send` is the answer that the press signs; `give` keeps a choice here and sends nothing; `back` takes the last one away. `said` tells what was sent. */
+export type Choice = { label: string; send: string; said: string } | { label: string; give: Given } | { label: string; back: true }
+/** A request as the pane draws it, `height` rows with the empty one under it. No `choices`: it cannot be shown whole, or its worker does not trust this coordinator. */
+export type Drawn = { id: string; raw: string; session: string; key: string; title: string; lines: string[]; choices: Choice[]; isRow: boolean; takesWords: boolean; height: number }
 
 export const NO = 'No'
 export const YES = 'Yes, this once'
 const FIELDS = ['id', 'session', 'name', 'agent', 'why', 'folder', 'key', 'tool', 'input']
-const LONGEST_LABEL = 40
+const MOST_QUESTIONS = 4
+const MOST_WORDS = 2000
 // Each try at a key with words that look like others costs a digest of this many bytes, this many times.
 const ROUNDS = 32
 const BLOCK = 1 << 20
@@ -58,24 +63,68 @@ function rows(field: string, width: number, breaks = true): string[] {
 
 type Question = { question: string; header?: string; options: { label: string; description?: string }[] }
 const hasOnly = (o: object, keys: string[]) => Object.keys(o).every(k => keys.includes(k))
-/** The one question of an AskUserQuestion that can be answered by one button, or null. The worker and the pane both ask here. */
-export function questionOf(tool: string, input: Record<string, unknown>): Question | null {
-  const all = tool === 'AskUserQuestion' ? input.questions : null
-  if (!Array.isArray(all) || all.length !== 1 || !hasOnly(input, ['questions'])) return null
-  const q = all[0] as Partial<Question> & { multiSelect?: unknown }
-  if (typeof q?.question !== 'string' || !hasOnly(q, ['question', 'header', 'multiSelect', 'options']) || !['string', 'undefined'].includes(typeof q.header) || q.multiSelect || !Array.isArray(q.options) || q.options.length === 0) return null
+function isQuestion(x: unknown): x is Question {
+  const q = x as Partial<Question> & { multiSelect?: unknown }
+  if (typeof q?.question !== 'string' || !hasOnly(q, ['question', 'header', 'multiSelect', 'options']) || !['string', 'undefined'].includes(typeof q.header) || q.multiSelect || !Array.isArray(q.options) || q.options.length === 0) return false
   const labels = q.options.map(o => o?.label)
-  if (labels.some(l => typeof l !== 'string' || !l || l !== l.trim()) || new Set(labels.map(l => (l as string).toLowerCase())).size < labels.length) return null
-  return q.options.every(o => hasOnly(o, ['label', 'description']) && ['string', 'undefined'].includes(typeof o.description)) ? (q as Question) : null
+  if (labels.some(l => typeof l !== 'string' || !l || l !== l.trim()) || new Set(labels.map(l => (l as string).toLowerCase())).size < labels.length) return false
+  return q.options.every(o => hasOnly(o, ['label', 'description']) && ['string', 'undefined'].includes(typeof o.description))
+}
+/** The questions of an AskUserQuestion when each can be answered by one option or by words, or null. The worker and the pane both ask here. */
+export function questionsOf(tool: string, input: Record<string, unknown>): Question[] | null {
+  const all = tool === 'AskUserQuestion' ? input.questions : null
+  if (!Array.isArray(all) || all.length === 0 || all.length > MOST_QUESTIONS || !hasOnly(input, ['questions']) || !all.every(isQuestion)) return null
+  return new Set(all.map(q => q.question)).size === all.length ? all : null // an answer is kept under the text of its question
+}
+export const isWords = (s: unknown): s is string => typeof s === 'string' && s !== '' && s === s.trim() && s.length <= MOST_WORDS
+
+/** All the answers of a dialog as one text, each in the place of its question. */
+export const answerOf = (given: Given[]) => JSON.stringify(given)
+/** That text read back for these very questions, or null when it is not one answer to each. */
+export function answersIn(questions: Question[], answer: string): Record<string, string> | null {
+  let given: unknown
+  try {
+    given = JSON.parse(answer)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(given) || given.length !== questions.length || JSON.stringify(given) !== answer) return null
+  const out: [string, string][] = []
+  for (const [i, g] of given.entries()) {
+    if (g === null || typeof g !== 'object' || Object.keys(g).length !== 1) return null
+    const q = questions[i]!
+    if (isWords(g.words)) out.push([q.question, g.words])
+    else if (q.options.some(o => o.label === g.pick)) out.push([q.question, g.pick])
+    else return null
+  }
+  return Object.fromEntries(out)
 }
 /** Whether the inbox takes it at all; else its dialog stays in the worker's window. */
 export const isTaken = (tool: string, input: Record<string, unknown>) =>
-  tool !== 'ExitPlanMode' && (tool !== 'AskUserQuestion' || questionOf(tool, input) !== null) // a plan is not in the input
+  tool !== 'ExitPlanMode' && (tool !== 'AskUserQuestion' || questionsOf(tool, input) !== null) // a plan is not in the input
 
 export const rawOf = (r: Request) => JSON.stringify(FIELDS.reduce((o, f) => ({ ...o, [f]: r[f as keyof Request] }), {}))
 
-/** Everything here comes from `raw`, or null when it is no request. `publicKey`: that of this coordinator. */
-export function draw(raw: string, publicKey: string, width: number, rowsLeft: number): Drawn | null {
+/** One question at a time, then all the answers together with what sends them. One question alone is sent by the press of its option. */
+function asking(all: Question[], given: Given[]): { body: string[]; choices: Choice[]; takesWords: boolean } {
+  const back: Choice[] = given.length > 0 ? [{ label: 'Back', back: true }] : []
+  const of = (i: number) => (all.length === 1 ? '' : ` ${i + 1} of ${all.length}`)
+  const q = all[given.length]
+  if (q === undefined) {
+    const label = all.length === 1 ? 'Send this answer' : `Send these ${all.length} answers`
+    const body = all.flatMap((x, i) => {
+      const g = given[i]!
+      return [`question${of(i)}: ${x.question}`, 'pick' in g ? `YOUR ANSWER: ${g.pick}` : `YOUR WORDS: ${g.words}`]
+    })
+    return { body, choices: [{ label, send: answerOf(given), said: all.length === 1 ? 'your words' : `${all.length} answers` }, ...back], takesWords: false }
+  }
+  const body = [...(q.header ? [`header: ${q.header}`] : []), `question${of(given.length)}: ${q.question}`, ...q.options.map(o => `- ${o.label}: ${o.description ?? ''}`)]
+  const picks = q.options.map((o): Choice => (all.length === 1 ? { label: o.label, send: answerOf([{ pick: o.label }]), said: o.label } : { label: o.label, give: { pick: o.label } }))
+  return { body, choices: [...picks, ...back], takesWords: true }
+}
+
+/** Everything here comes from `raw`, and from what the owner chose so far, or null when it is no request. `publicKey`: that of this coordinator. */
+export function draw(raw: string, publicKey: string, width: number, rowsLeft: number, given: Given[] = []): Drawn | null {
   let r: Request
   try {
     r = JSON.parse(raw)
@@ -88,14 +137,22 @@ export function draw(raw: string, publicKey: string, width: number, rowsLeft: nu
   if (typeof r.name !== 'string' || typeof r.agent !== 'string' || typeof r.why !== 'string' || typeof r.folder !== 'string' || typeof r.tool !== 'string' || !r.input || typeof r.input !== 'object' || Array.isArray(r.input)) return null
   if (!isTaken(r.tool, r.input)) return null
   if (!Object.keys(r.input).every(k => /^(?!.*hook)[\w.-]+$/i.test(k))) return null // the name of a field may be the caller's: none looks like `why a hook asks`
-  const q = questionOf(r.tool, r.input)
-  const body = q
-    ? [...(q.header ? [`header: ${q.header}`] : []), `question: ${q.question}`, ...q.options.map(o => `- ${o.label}: ${o.description ?? ''}`)]
-    : Object.entries(r.input).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+  const all = questionsOf(r.tool, r.input)
+  if (given.length > (all?.length ?? 0)) return null
+  const q = all && asking(all, given)
+  const body = q ? q.body : Object.entries(r.input).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
   const head = [`from: ${r.name} (${r.session.slice(0, 8)})`, ...(r.agent ? [`subagent: ${r.agent}`] : []), `folder: ${r.folder}`, `tool: ${r.tool}`]
   const lines = [...head.flatMap(f => rows(f, width, false)), ...(r.why ? rows(`why a hook asks: ${r.why}`, width).map((l, i) => (i ? l : l.replace('|', '!'))) : []), ...body.flatMap(f => rows(f, width))]
-  const labels = q ? q.options.map(o => o.label) : [NO, YES]
-  const isWhole = lines.length + 1 <= rowsLeft && labels.every(l => plain(l) === l && l.length <= LONGEST_LABEL) && labels.reduce((n, l) => n + l.length + 5, 0) <= width
+  const choices: Choice[] = q ? q.choices : [NO, YES].map(label => ({ label, send: label, said: label }))
+  const takesWords = q?.takesWords ?? false
+  // An option of a question has a row of its own: its label is as long as its writer wanted.
+  const controls = (q ? choices.length : 1) + (takesWords ? 1 : 0)
+  // The answers together have to fit too, or what was chosen could not be sent: with the longest option where none was chosen yet.
+  const rest = all?.slice(given.length) ?? []
+  const longest = (x: Question) => ({ pick: x.options.map(o => o.label).reduce((m, l) => (l.length > m.length ? l : m)) })
+  const isSendable = rest.length === 0 || all!.length === 1 || draw(raw, publicKey, width, rowsLeft, [...given, ...rest.map(longest)])?.choices.length !== 0
+  const isWhole = isSendable && lines.length + controls <= rowsLeft && (q ? choices.every(c => plain(c.label) === c.label && c.label.length + 6 <= width) : NO.length + YES.length + 10 <= width)
   const title = `${plain(r.name).slice(0, 40)} (${r.session.slice(0, 8)})`
-  return { id: r.id, raw, session: r.session, key: r.key, title, lines, options: isWhole && r.key === publicKey ? labels : [] }
+  const isOpen = isWhole && r.key === publicKey
+  return { id: r.id, raw, session: r.session, key: r.key, title, lines, choices: isOpen ? choices : [], isRow: q === null, takesWords: isOpen && takesWords, height: lines.length + controls + 1 }
 }
