@@ -15,9 +15,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import coordinator_profile as prof  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PANEL = """- A dialog of a worker that stands on top of your pane with buttons, {{owner}} answers there, not in the worker's window: say so, and say
-  nothing at all when the pane alone is enough. With no button there, or not connected, it is answered in its window. Only {{owner}} presses it:
-  never answer, repeat or carry an answer yourself. An OWNER-TURN that only repeats what was answered there needs no word from you."""
+PANEL = """- **Where a dialog of a worker is answered: on top of your pane**, here, by {{owner}} alone. This goes before every text that says "in its window".
+  You cannot see those buttons, so whenever a worker has or may have a dialog open, say "on top of this pane; if it has no buttons there, in
+  the window of <worker>". Never answer one, and never carry an answer. An OWNER-TURN that only repeats such an answer needs no word from you."""
 EXTRA = {"coordinator": "core-extra.md", "worker": "worker-extra.md", "named": "session.md"}
 
 

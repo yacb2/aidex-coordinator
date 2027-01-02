@@ -274,8 +274,8 @@ class Start(unittest.TestCase):
             self.assertNotIn("[cut here", core)
             self.assertNotIn(words, self.start("tower")["core"])
             # else it sends the owner to a window to answer what stands on top of its own pane (seen live)
-            self.assertEqual("top of your pane" in self.start("tower")["project"], is_there, value)
-            self.assertNotIn("top of your pane", self.start("AC-1", "1")["project"])
+            self.assertEqual("on top of this pane" in self.start("tower")["project"], is_there, value)
+            self.assertNotIn("on top of this pane", self.start("AC-1", "1")["project"])
 
 
 if __name__ == "__main__":
