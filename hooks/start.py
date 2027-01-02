@@ -15,6 +15,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import coordinator_profile as prof  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+PANEL = """- A dialog of a worker that stands on top of your pane with buttons, {{owner}} answers there, not in the worker's window: say so, and say
+  nothing at all when the pane alone is enough. With no button there, or not connected, it is answered in its window. Only {{owner}} presses it:
+  never answer, repeat or carry an answer yourself. An OWNER-TURN that only repeats what was answered there needs no word from you."""
 EXTRA = {"coordinator": "core-extra.md", "worker": "worker-extra.md", "named": "session.md"}
 
 
@@ -65,6 +68,8 @@ def build(part, p, kind, path):
     if part == "project":
         source = path.with_suffix("") / EXTRA[kind]
         texts = [] if kind == "named" else [settings(p)]
+        if kind == "coordinator" and p["inbox"] is True:
+            texts.append(prof.fill(PANEL, p))
         if source.is_file():
             texts.append(prof.fill(source.read_text(errors="replace").strip(), p))
         return "\n\n".join(texts), source
