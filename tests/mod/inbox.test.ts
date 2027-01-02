@@ -1486,7 +1486,7 @@ async function alone() {
 test('an Enter counts only on the button that the owner moved the keyboard to, a click on any', async () => {
   const [first, other, third] = ['f', 'b', 'c'].map(c => c.repeat(32)) as [string, string, string]
   const { $, files, wait, now } = await alone()
-  const yes = (id: string) => answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), YES, [], `inbox:${id}:Yes`, false, async () => true)
+  const yes = (id: string) => answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), YES, [], `inbox:${id}:Yes`, 'heard', async () => true)
   const press = async (id: string) => {
     wait([first, other], `${now()}`)
     keyed(now())
@@ -1524,7 +1524,7 @@ test('answers that were taken back on one screen are not sent from another that 
   wait([id], 'x')
   expect(await give($, 'terminal', id, given, 'back')).toBe('kept')
   wait([id], 'x')
-  expect(await answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), answerOf(given), given, 'x', false, async () => true)).toBe('early')
+  expect(await answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), answerOf(given), given, 'x', 'heard', async () => true)).toBe('early')
   expect(files).toEqual({})
 })
 
@@ -1597,6 +1597,25 @@ test('with the keyboard in the pane, no press that sends at once counts on a but
     return sent(w) !== undefined
   }
   expect(await press(true)).toBe(false) // no key was heard, and it may have been one
-  expect(JSON.stringify(w)).toContain('press Esc')
+  expect(w.toasts.at(-1)).toContain('press Esc')
+  expect(w.toasts.at(-1)).toContain('wait three seconds')
   expect(await press(false)).toBe(true)
+})
+
+test('with the keyboard in the pane, a choice and its sending count only in the request that the owner went to', async () => {
+  const [mine, other] = ['7', '6'].map(c => c.repeat(32)) as [string, string]
+  const { $, files, wait, now } = await alone()
+  const step = () => wait([mine, other], `${now()}`)
+  const send = (id: string, given: { pick: string }[]) => answer($, F, 'terminal', id, raw(publicKeyOf(), { id }), answerOf(given), given, `inbox:${id}:1:0`, 'request', async () => true)
+  aimed(`inbox:${other}:0:words`) // typing there; that request ends, and the keyboard falls on a button of `mine`
+  step()
+  expect(await give($, 'terminal', mine, [], { pick: 'A' }, `inbox:${mine}:0:0`, 'request')).toBe('early')
+  step()
+  expect(await give($, 'terminal', mine, [], { pick: 'A' }, `inbox:${mine}:0:0`)).toBe('kept') // the keyboard is in the prompt: a click
+  step()
+  expect(await send(mine, [{ pick: 'A' }])).toBe('early')
+  expect(files).toEqual({})
+  step()
+  aimed(`inbox:${mine}:0:words`)
+  expect(await send(mine, [{ pick: 'A' }])).toBe('sent')
 })

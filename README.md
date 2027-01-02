@@ -83,7 +83,7 @@ coordinator's pane, whole: the session, its folder, the tool and every field. Th
   computer, and, on a screen that is not the terminal, when it is drawn after a pause as long. A press counts only 2.5 seconds after the one before, so a key held down answers nothing more. In the terminal, an Enter
   counts only on the button that the owner went to with Tab or the arrows, and each new screen asks for that again: when a button goes, the keyboard falls on what took its place.
   With the keyboard in the pane, a button that sends at once asks for that of a click too, for the two cannot be told apart for certain: press Esc first. A choice among several
-  questions, or words, are drawn again before they are sent, so there a click is enough. Another button of the
+  questions, and the button that sends what is drawn again, ask only that the owner went to something of that request. Another button of the
   same request takes back an answer that is still on its way. A request that goes leaves its place empty for 10
   seconds, or while another waits below it, and no single key answers. A pane over the prompt, in a narrow terminal, has no buttons. Characters that are not plain are written as their number, `‹202e›`; `|` begins a field, `+` a line break
   inside it, `:` the rest of a long line.

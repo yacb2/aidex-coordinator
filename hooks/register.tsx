@@ -1000,10 +1000,11 @@ export const register: Register = on => {
       return [{ ...r, end, given, screen, field: fieldOf(e.surface, r.id), rowsLeft, choices: isOpen ? r.choices : [], takesWords: isOpen && r.takesWords }]
     })
     if (known?.inbox) placed(e.surface, inbox.map(r => r.id), JSON.stringify([e.props.placement, isAtTop, bodyRows, e.props.bodyColumns, inbox.map(sightOf)]), now)
-    const NOT_COUNTED = 'This press did not count: the pane had just changed, a key was held down, an answer was on its way, or Enter fell on a button that you had not gone to. Look at it, wait three seconds and press again: a click, or Tab or the arrows to the button and Enter.'
+    const NOT_COUNTED = 'This press did not count: the pane had just changed, a key was held down, an answer was on its way, or the keyboard was not on this button. Look at it, wait three seconds and press again: press Esc and click, or go to the button with Tab or the arrows and press Enter.'
+    const hasKeyboard = e.surface === 'terminal' && e.props.isFocused
     const keep = async (r: (typeof inbox)[number], next: Given | 'back' | 'nothing', element: string | null, whyNot = '') => {
       const isFit = typeof next === 'string' || draw(r.raw, publicKeyOf(), inboxColumns, r.rowsLeft, [...r.given, next])?.choices.length !== 0
-      const did = await give($, e.surface, r.id, r.given, isFit ? next : 'nothing', element)
+      const did = await give($, e.surface, r.id, r.given, isFit ? next : 'nothing', element, hasKeyboard ? 'request' : 'heard')
       if (did === 'early') $.ui.toast(NOT_COUNTED)
       else if (did === 'kept') $.ui.invalidate('ui.render')
       else if (!isFit) $.ui.toast('With this answer the request does not fit whole here: make the pane taller, write less, or answer it in its window.')
@@ -1016,10 +1017,10 @@ export const register: Register = on => {
         const self = await askAgain($)
         return self.kind === 'coordinator' && self.inbox === folder
       }
-      // What was chosen or written before is drawn whole over its button, and it is his: only a press that sends at once asks for more.
-      const isAtOnce = e.surface === 'terminal' && e.props.isFocused && r.given.length === 0
-      const did = await answer($, folder, e.surface, r.id, r.raw, send, r.given, element, isAtOnce, isOn)
-      if (did === 'early') $.ui.toast(isAtOnce ? 'This press did not count. The keyboard is in this pane, and a click cannot be told from an Enter: press Esc and click again, or go to the button with Tab or the arrows and press Enter.' : NOT_COUNTED)
+      // What was chosen or written before is drawn whole over its button, and it is his: a press that sends at once asks for more.
+      const aim = !hasKeyboard ? 'heard' : r.given.length > 0 ? 'request' : 'element'
+      const did = await answer($, folder, e.surface, r.id, r.raw, send, r.given, element, aim, isOn)
+      if (did === 'early') $.ui.toast(NOT_COUNTED)
       else if (did === 'off') $.ui.toast('Answers from here were switched off, or the switch cannot be read: answer it in its window.')
       else {
         const at = await $.clock.now()
